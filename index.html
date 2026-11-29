@@ -27,6 +27,13 @@
   <button data-tab="army"><i>⚔</i>Army</button>
   <button data-tab="time"><i>◐</i><span id="speedLbl">Time 1×</span></button>
 </nav>
+<div id="play" class="hidden">
+  <div id="pbars"><span id="pname"></span><div class="pb"><i id="hpI"></i></div><div class="pb st"><i id="stI"></i></div><button id="bExit">✕ Exit</button></div>
+  <div id="joy"><div id="knob"></div></div><div id="joyHint">MOVE</div>
+  <div id="moveName"></div>
+  <div id="acts"><button id="bAtk" class="act big">ATTACK<small>tap ×3 combo · hold heavy</small></button><button id="bBlk" class="act">BLOCK<small>hold</small></button><button id="bDdg" class="act">DODGE</button><button id="bBash" class="act">BASH</button></div>
+  <div id="downed" class="hidden">You were struck down…</div>
+</div>
 <div id="loading">THE LIVING WORLD<small>raising the settlement…</small></div>
 <script type="module" src="js/main.js"></script>
 </body>

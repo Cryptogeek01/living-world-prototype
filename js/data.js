@@ -79,11 +79,18 @@ export const YARD_SLOTS = [
 // Goblin ranks (data-driven). Only enabled ranks can spawn; higher ranks are defined but disabled for now.
 // hp, dmg [min,max], speed m/s, scale vs human, atk = seconds per attack cycle, moves = attack repertoire (future use)
 export const GOBLIN_RANKS = [
-  { id:'scavenger', name:'Scavenger', tier:0, enabled:true,  hp:40,  dmg:[3,6],   speed:2.7, scale:0.62, atk:1.5, skin:'#55663a', gear:{ weapon:'knife', weaponScale:0.45, shield:false, helm:false }, moves:['slash','dodge','steal'] },
-  { id:'grunt',     name:'Grunt',     tier:0, enabled:true,  hp:60,  dmg:[5,9],   speed:2.4, scale:0.68, atk:1.7, skin:'#4d5e33', gear:{ weapon:'club',  weaponScale:0.7,  shield:false, helm:false }, moves:['bash','charge'] },
-  { id:'raider',    name:'Raider',    tier:1, enabled:true,  hp:110, dmg:[9,14],  speed:2.5, scale:0.76, atk:1.8, skin:'#46552e', gear:{ weapon:'blade', weaponScale:0.85, shield:true,  helm:true  }, moves:['slash','shield_bash','rally'], leaderOnly:true, spawnChance:0.35 },
+  { id:'scavenger', name:'Scavenger', tier:0, enabled:true,  hp:40,  dmg:[3,6],   speed:2.7, scale:0.62, atk:1.5, skin:'#55663a', gear:{ weapon:'knife', weaponScale:0.45, shield:false, helm:false }, moves:['slash','thrust'] },
+  { id:'grunt',     name:'Grunt',     tier:0, enabled:true,  hp:60,  dmg:[5,9],   speed:2.4, scale:0.68, atk:1.7, skin:'#4d5e33', gear:{ weapon:'club',  weaponScale:0.7,  shield:false, helm:false }, moves:['overhead','slash','rising'] },
+  { id:'raider',    name:'Raider',    tier:1, enabled:true,  hp:110, dmg:[9,14],  speed:2.5, scale:0.76, atk:1.8, skin:'#46552e', gear:{ weapon:'blade', weaponScale:0.85, shield:true,  helm:true  }, moves:['slash','thrust','bash'], leaderOnly:true, spawnChance:0.35 },
   { id:'warrior',   name:'Warrior',   tier:2, enabled:false, hp:180, dmg:[14,20], speed:2.4, scale:0.85, atk:1.9, skin:'#3e4c29', gear:{ weapon:'axe',   weaponScale:1.0,  shield:true,  helm:true  }, moves:['cleave','shield_wall','war_cry'] },
   { id:'chieftain', name:'Chieftain', tier:3, enabled:false, hp:350, dmg:[20,30], speed:2.3, scale:0.95, atk:2.0, skin:'#364323', gear:{ weapon:'greataxe', weaponScale:1.2, shield:false, helm:true }, moves:['cleave','rally','command','fear'] },
   { id:'warlord',   name:'Warlord',   tier:4, enabled:false, hp:700, dmg:[30,45], speed:2.2, scale:1.1,  atk:2.2, skin:'#2e3a1e', gear:{ weapon:'greatsword', weaponScale:1.4, shield:false, helm:true }, moves:['whirlwind','command','fear','summon_horde'] },
 ];
 export const GOBLIN_NAMES = ['Snag','Grukk','Vizz','Narg','Skab','Murk','Ratch','Gobb','Zit','Krell','Nix','Brug'];
+
+// Goblin camps in the wilds outside the palisade (positions are editable data)
+export const CAMPS = [
+  { id:'sw', name:'Mudfang camp',  x:-62, z:98,  goblins:['scavenger','grunt','scavenger','grunt'] },
+  { id:'se', name:'Ashmaw camp',   x:82,  z:88,  goblins:['grunt','scavenger','grunt','scavenger'] },
+  { id:'w',  name:'Rotbark camp',  x:-108,z:-18, goblins:['scavenger','scavenger','grunt'] },
+];

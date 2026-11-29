@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { ROSTER, WALL_R, BUILD_TYPES } from './data.js';
+import { ROSTER, WALL_R, BUILD_TYPES, CAMPS } from './data.js';
 import { createSim, step, A, A_NAME, hourOf, canPlace, placeSite, orderTrain, orderPatrol, clearPatrol } from './sim.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { loadBase, Char, makeShieldMat } from './chars.js';
-import { Raid } from './combat.js';
+import { GoblinWorld, FX, poseOf } from './combat.js';
+import { Player } from './player.js';
 
 // ---------- renderer / scene ----------------------------------------------------------
 const canvas = document.getElementById('c');
@@ -202,7 +203,7 @@ sim.buildings.forEach(makeBuilding);
 // forest + ruins + distant mountains (silhouettes in fog)
 {
   const trunks = [], crowns = [];
-  for (let i = 0; i < (isMobile ? 650 : 1000); i++) { const a = rand(0, 6.28), r = WALL_R + 10 + Math.pow(Math.random(), .7) * 230, x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > 60 && Math.abs(x) < 10 && z < 140) continue; if (x < -10 && x > -60 && z > 60 && z < 85) continue; crowns.push([x, heightAt(x, z), z, rand(.7, 1.5)]); }
+  for (let i = 0; i < (isMobile ? 650 : 1000); i++) { const a = rand(0, 6.28), r = WALL_R + 10 + Math.pow(Math.random(), .7) * 230, x = Math.cos(a) * r, z = Math.sin(a) * r; if (z > 60 && Math.abs(x) < 10 && z < 140) continue; if (x < -10 && x > -60 && z > 60 && z < 85) continue; if (CAMPS.some(c => Math.hypot(c.x - x, c.z - z) < 17)) continue; crowns.push([x, heightAt(x, z), z, rand(.7, 1.5)]); }
   const cg = new THREE.ConeGeometry(2.2, 7, 7); cg.translate(0, 6.5, 0); const tg = new THREE.CylinderGeometry(.25, .35, 3, 5); tg.translate(0, 1.5, 0);
   const ci = new THREE.InstancedMesh(cg, M('#1e2a22'), crowns.length), ti = new THREE.InstancedMesh(tg, MAT.woodD, crowns.length), m4 = new THREE.Matrix4(), col = new THREE.Color();
   crowns.forEach(([x, y, z, s], i) => { m4.makeScale(s, s * rand(.9, 1.4), s).setPosition(x, y - .2, z); ci.setMatrixAt(i, m4); ti.setMatrixAt(i, m4); ci.setColorAt(i, col.setHSL(rand(.25, .36), rand(.15, .3), rand(.1, .17))); });
@@ -233,8 +234,11 @@ const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ size: .25, co
 const charMats = { clothTex: tex('plaster_diff', 2), woodDark: MAT.woodD,
   shield: ['#8f272b', '#2f3a6b', '#9a7032', '#5a5a36'].map(c => makeShieldMat(tex('wood_diff', 1), c)) };
 const figs = ROSTER.map(r => { const c = new Char(charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
-const raid = new Raid(sim, scene, charBase, charMats, document.getElementById('labels'), t => toast(t));
-window.__raid = raid; if (new URLSearchParams(location.search).get('raid')) setTimeout(() => { raid.start(); if (location.search.includes('raid=near')) raid.gobs.forEach((g, k) => { g.x = 2 + k * 1.5; g.z = 50 + (k % 2) * 2; }); }, 1500);
+const fx = new FX(scene);
+const raid = new GoblinWorld({ sim, scene, base: charBase, mats: charMats, labels: document.getElementById('labels'), toast: t => toast(t), heightAt, camera, fx, flameTex, flames, figs });
+const player = new Player({ sim, figs, world: raid, fx, canvas, heightAt, toast: t => toast(t), onExit: i => { cam.tx = sim.x[i]; cam.tz = sim.z[i]; cam.dist = 30; } });
+window.__player = player;
+window.__raid = raid; if (new URLSearchParams(location.search).get('raid')) setTimeout(() => { raid.startRaid(); if (location.search.includes('raid=near')) raid.gobs.forEach((g, k) => { g.x = 2 + k * 1.5; g.z = 50 + (k % 2) * 2; }); }, 1500);
 const selRing = new THREE.Mesh(new THREE.RingGeometry(.55, .7, 28), new THREE.MeshBasicMaterial({ color: 0xc9a45c, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false }));
 selRing.rotation.x = -Math.PI / 2; selRing.visible = false; scene.add(selRing);
 
@@ -244,6 +248,7 @@ const cam = { tx: 0, tz: 4, dist: 85, yaw: 0, fYaw: 0, fDist: 9, follow: -1 };
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(0, 0, 0); let camInit = false;
 function updateCamera(dt) {
   let p, l;
+  if (player.active) { p = new THREE.Vector3(); l = new THREE.Vector3(); player.camera(p, l, fx.shake); camPos.lerp(p, 1 - Math.exp(-dt * 14)); camLook.lerp(l, 1 - Math.exp(-dt * 18)); camera.position.copy(camPos); camera.lookAt(camLook); return; }
   if (cam.follow >= 0) {
     const i = cam.follow, x = sim.x[i], z = sim.z[i], h = sim.heading[i] + cam.fYaw;
     p = new THREE.Vector3(x - Math.sin(h) * cam.fDist, 2.2 + cam.fDist * .45, z - Math.cos(h) * cam.fDist); l = new THREE.Vector3(x, 1.5, z);
@@ -257,9 +262,9 @@ function updateCamera(dt) {
   camPos.lerp(p, k); camLook.lerp(l, k); camera.position.copy(camPos); camera.lookAt(camLook);
 }
 const ptrs = new Map(); let gesture = null, tapStart = null;
-canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptrs.size === 1) tapStart = { x: e.clientX, y: e.clientY, t: performance.now() }; else tapStart = null; gesture = null; });
+canvas.addEventListener('pointerdown', e => { if (player.active) return; canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (ptrs.size === 1) tapStart = { x: e.clientX, y: e.clientY, t: performance.now() }; else tapStart = null; gesture = null; });
 canvas.addEventListener('pointermove', e => {
-  const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  if (player.active) return; const p = ptrs.get(e.pointerId); if (!p) return; const dx = e.clientX - p.x, dy = e.clientY - p.y;
   if (ptrs.size === 1) {
     if (tapStart && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 8) return;
     if (cam.follow >= 0) { cam.fYaw -= dx * .008; }
@@ -273,9 +278,9 @@ canvas.addEventListener('pointermove', e => {
   }
   p.x = e.clientX; p.y = e.clientY;
 });
-const endPtr = e => { if (tapStart && ptrs.size === 1 && performance.now() - tapStart.t < 450) onTap(e.clientX, e.clientY); ptrs.delete(e.pointerId); tapStart = null; };
+const endPtr = e => { if (player.active) { ptrs.clear(); return; } if (tapStart && ptrs.size === 1 && performance.now() - tapStart.t < 450) onTap(e.clientX, e.clientY); ptrs.delete(e.pointerId); tapStart = null; };
 canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); tapStart = null; });
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (cam.follow >= 0) cam.fDist = THREE.MathUtils.clamp(cam.fDist * (1 + e.deltaY * .001), 3, 18); else cam.dist = THREE.MathUtils.clamp(cam.dist * (1 + e.deltaY * .001), 14, 190); }, { passive: false });
+canvas.addEventListener('wheel', e => { e.preventDefault(); if (player.active) return; if (cam.follow >= 0) cam.fDist = THREE.MathUtils.clamp(cam.fDist * (1 + e.deltaY * .001), 3, 18); else cam.dist = THREE.MathUtils.clamp(cam.dist * (1 + e.deltaY * .001), 14, 190); }, { passive: false });
 addEventListener('keydown', e => { if (e.key === 'q') cam.yaw += .15; if (e.key === 'e') cam.yaw -= .15; });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
@@ -303,7 +308,7 @@ const render = {
     openSheet(`<h2>Army</h2><div class="sub">Choose who patrols, then draw a route (2–8 waypoints) or use the default Gate → Forge → East Lookout.</div><div class="list">${sold.map(r => `<button data-s="${r.id}" class="${patrolPick.has(r.id) ? 'on' : ''}">${r.name}<small>${r.role} · skill ${sim.skill[r.id].toFixed(1)}</small></button>`).join('')}</div>
     <div class="row"><button class="btn crim" id="raidB">⚔ Goblin raid (test)</button></div><div class="row"><button class="btn gold" id="draw">Draw route</button><button class="btn" id="def">Default route</button></div>${active ? '<div class="row"><button class="btn crim" id="stopP">Recall patrols</button></div>' : ''}`);
     sheet.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { const i = +b.dataset.s; patrolPick.has(i) ? patrolPick.delete(i) : patrolPick.add(i); b.classList.toggle('on'); });
-    $('raidB').onclick = () => { raid.start(); closeSheet(); cam.tx = 20; cam.tz = 50; cam.dist = Math.min(cam.dist, 60); };
+    $('raidB').onclick = () => { raid.startRaid(); closeSheet(); cam.tx = 20; cam.tz = 50; cam.dist = Math.min(cam.dist, 60); };
     $('draw').onclick = () => startPatrolEdit(); $('def').onclick = () => { route = [[0, 54], [-24, -1], [-28, 1], [0, 2], [40, 34]]; confirmPatrol(); };
     if ($('stopP')) $('stopP').onclick = () => { clearPatrol(sim); clearRoute(); toast('Patrols recalled. Soldiers return to their own choices.'); closeSheet(); }; },
 };
@@ -315,10 +320,11 @@ function npcCard() {
   openSheet(`<h2>${r.name}</h2><div class="sub">${r.role} · age ${r.age}${sim.order[i] ? ` · <span style="color:#c9a45c">order: ${sim.order[i].type}</span>` : ''}</div>
   <div class="task">${doing}${inside}<br><span style="color:#a99e88;font-size:12px">Why: ${sim.reason[i]}</span></div>
   ${bar('Hunger', sim.hunger[i], 1)}${bar('Fatigue', sim.fatigue[i], 1)}${bar('Lonely', sim.social[i], 1)}${bar('Skill', Math.min(1, sim.skill[i] / 5))}
-  <div class="row"><button class="btn gold" id="fol">${cam.follow === i ? 'Stop follow' : 'Follow camera'}</button><button class="btn" id="trn">Train at yard</button><button class="btn" id="cls">✕</button></div>`);
+  <div class="row"><button class="btn gold" id="fol">${cam.follow === i ? 'Stop follow' : 'Follow camera'}</button><button class="btn crim" id="playAs">▶ Play as</button><button class="btn" id="trn">Train</button><button class="btn" id="cls">✕</button></div>`);
   $('fol').onclick = () => (cam.follow === i ? stopFollow() : startFollow(i));
   $('trn').onclick = () => { orderTrain(sim, i); toast(`${r.name.split(' ')[0]} heads to the ${r.name.startsWith('Eveline') ? 'archery range' : 'training yard'}.`); npcCard(); };
   $('cls').onclick = () => selectNpc(-1);
+  $('playAs').onclick = () => { stopFollow(); closeSheet(); selected = -1; selRing.visible = false; player.enter(i); };
 }
 function selectNpc(i, silent) { selected = i; selRing.visible = i >= 0; if (i >= 0) { tab = 'npc'; document.querySelectorAll('#nav button').forEach(b => b.classList.remove('on')); npcCard(); } else if (!silent) closeSheet(); }
 function startFollow(i) { cam.follow = i; cam.fYaw = 0; $('followPill').classList.remove('hidden'); $('followName').textContent = 'Following ' + ROSTER[i].name.split(' ')[0]; npcCard(); }
@@ -378,7 +384,7 @@ const INDOOR = new Set(['house', 'hall', 'keep', 'storage', 'barracks']);
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime, gm = GM_PER_SEC * speeds[speedIx];
-  step(sim, dt, gm); raid.update(dt, clock.elapsedTime);
+  step(sim, dt, gm); player.update(dt); raid.update(dt, clock.elapsedTime, player.active ? player.f : null);
   // day / night
   const h = hourOf(sim.time);
   lerpKey(h, 1, true, skyMat.uniforms.top.value); lerpKey(h, 2, true, skyMat.uniforms.hor.value); scene.fog.color.copy(skyMat.uniforms.hor.value);
@@ -398,16 +404,17 @@ function frame() {
     embP[i * 3] += embV[i * 4] * dt; embP[i * 3 + 1] += embV[i * 4 + 1] * dt; embP[i * 3 + 2] += embV[i * 4 + 2] * dt; embV[i * 4 + 3] -= dt; }
   embGeo.attributes.position.needsUpdate = true;
   // NPC visuals
-  const showNames = cam.follow < 0 && cam.dist < 55; renderer.shadowMap.needsUpdate = true;
+  const showNames = !player.active && cam.follow < 0 && cam.dist < 55; renderer.shadowMap.needsUpdate = true;
   for (let i = 0; i < sim.n; i++) {
     const f = figs[i], x = sim.x[i], z = sim.z[i], a = sim.action[i], ph = sim.phase[i];
     const b = sim.byId[ROSTER[i][a === A.REST ? 'home' : 'work']];
-    const indoors = ph === 1 && ((a === A.SHELTER) || (a === A.REST && b && INDOOR.has(b.type)) || (a === A.WORK && b && INDOOR.has(b.type) && !['forge'].includes(b.type) && i % 2 === 0));
+    const indoors = i !== sim.ctrl && ph === 1 && ((a === A.SHELTER) || (a === A.REST && b && INDOOR.has(b.type)) || (a === A.WORK && b && INDOOR.has(b.type) && !['forge'].includes(b.type) && i % 2 === 0));
     f.setVisible(!indoors);
     const sp = Math.hypot(sim.vx[i], sim.vz[i]);
     let tr = sim.heading[i] - (f.hd ?? sim.heading[i]); tr = Math.atan2(Math.sin(tr), Math.cos(tr)); f.hd = (f.hd ?? sim.heading[i]) + tr * Math.min(1, dt * 8);
-    let mode = 'idle', u = 0, att = true, hd = f.hd; const fs = a === A.FIGHT ? raid.npc[i] : null;
-    if (fs) { mode = fs.mode; u = fs.u; hd = fs.hd; f.hd = hd; }
+    let mode = 'idle', u = 0, att = true, hd = f.hd, ov = null; const fs = i === sim.ctrl ? player.f : a === A.FIGHT ? raid.npc[i] : null;
+    f.yOff = heightAt(x, z);
+    if (fs) { ov = poseOf(fs) || {}; hd = fs.hd; f.hd = hd; const wsp = i === sim.ctrl ? player.speed : fs.walk || 0; mode = wsp > .2 ? 'walk' : 'idle'; sim.vx[i] = 0; f._sp = wsp; }
     else if (ph === 0 && sp > .2) mode = 'walk';
     else if (ph === 1 && a === A.TRAIN) {
       const k = sim.slot[i], sl = k >= 0 ? sim.slots[k] : null;
@@ -420,7 +427,7 @@ function frame() {
       } else { mode = 'drill'; u = (t / 1.9) % 1; hd = sl ? sl.h : hd; }
       f.hd = hd;
     } else if (ph === 1 && (a === A.WORK || a === A.BUILD) && (ROSTER[i].work === 'forge' || ROSTER[i].builder || ROSTER[i].work === 'farms')) { mode = 'work'; u = (t * .9 + i * .21) % 1; }
-    if (f.g.visible) { f.update(dt, x, z, hd, mode, u, att, sp); f.g.rotation.z = fs?.down ? Math.PI / 2 : 0; if (fs?.down) f.g.position.y = .15; }
+    if (f.g.visible) { f.update(dt, x, z, hd, mode, u, att, fs ? f._sp : sp, ov); f.g.rotation.z = fs?.down ? Math.PI / 2 : 0; if (fs?.down) f.g.position.y = f.yOff + .15; }
     const lblOn = (showNames || i === selected) && f.g.visible;
     if (lblOn) { _v.set(x, 2.35, z).project(camera); if (_v.z < 1) { f.lbl.style.display = 'block'; f.lbl.style.left = ((_v.x + 1) / 2 * innerWidth) + 'px'; f.lbl.style.top = ((1 - _v.y) / 2 * innerHeight) + 'px'; f.lbl.classList.toggle('sel', i === selected); f.lbl.textContent = i === selected ? ROSTER[i].name : ROSTER[i].name.split(' ')[0]; } else f.lbl.style.display = 'none'; }
     else f.lbl.style.display = 'none';

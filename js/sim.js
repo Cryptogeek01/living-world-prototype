@@ -18,7 +18,7 @@ export function createSim(roster) {
     actEnd: new Float64Array(n), pause: new Float64Array(n), nextThink: new Float64Array(n), wp: new Int16Array(n),
     target: new Array(n).fill(null), reason: new Array(n).fill(''), order: new Array(n).fill(null),
     buildings: BUILDINGS.map(b => ({ ...b })), sites: [], obstacles: [], events: [],
-    alarm: false, hp: new Float32Array(n).fill(100), grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
+    ctrl: -1, alarm: false, hp: new Float32Array(n).fill(100), grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
   };
   s.byId = Object.fromEntries(s.buildings.map(b => [b.id, b]));
   rebuildObstacles(s);
@@ -114,7 +114,7 @@ export function step(s, dtReal, gameMinPerSec) {
     const act = s.action[i];
     s.hunger[i] = clamp(s.hunger[i] + dh * 0.07); s.social[i] = clamp(s.social[i] + dh * 0.04);
     s.fatigue[i] = clamp(s.fatigue[i] + dh * (act === A.REST && s.phase[i] === 1 ? -0.22 : act === A.TRAIN || act === A.PATROL || act === A.BUILD ? 0.07 : 0.035));
-    if (act === A.FIGHT && s.alarm) continue; // combat module drives movement
+    if (i === s.ctrl || (act === A.FIGHT && s.alarm)) continue; // combat module drives movement
     if (s.time >= s.nextThink[i] && s.phase[i] !== 1) think(s, i);
     if (s.phase[i] === 0) moveTo(s, i, dtReal, gameMinPerSec);
     else if (s.phase[i] === 1) perform(s, i, dm, dh);

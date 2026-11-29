@@ -18,6 +18,7 @@ function aim(bone, child, dir, w) {
   bone.parent.getWorldQuaternion(_pq); bone.quaternion.copy(_pq.invert().multiply(_wq));
   bone.updateMatrixWorld(true);
 }
+function twistBone(bone, ang) { _q.setFromAxisAngle(UP, ang); bone.getWorldQuaternion(_wq); _wq.premultiply(_q); bone.parent.getWorldQuaternion(_pq); bone.quaternion.copy(_pq.invert().multiply(_wq)); bone.updateMatrixWorld(true); }
 const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const ss = t => t * t * (3 - 2 * t);
 // arm poses in character space [right, up, forward]; each = [elbowDir, handDir]
@@ -79,29 +80,31 @@ export class Char {
     a.timeScale = speed;
   }
   // mode: 'walk' | 'idle' | 'spar' | 'drill' | 'inst' | 'bow' | 'work'; u = phase 0..1; attacker flag for spar
-  update(dt, x, z, heading, mode, u = 0, attacker = true, speed = 0) {
+  update(dt, x, z, heading, mode, u = 0, attacker = true, speed = 0, ov = null) {
     let off = 0;
     if (mode === 'walk') this.setLoco(speed > 3.2 ? 'Run' : 'Walk', speed > 3.2 ? speed / 5 : speed / 1.6);
     else this.setLoco('Idle', 1);
     const fx = Math.sin(heading), fz = Math.cos(heading);
     // footwork: attackers lunge in on the strike, defenders give ground
-    if (mode === 'spar' || mode === 'drill') { const bump = Math.max(0, Math.sin(Math.min(1, Math.max(0, (u - 0.3) / 0.45)) * Math.PI)); off = attacker ? bump * 0.35 : -bump * 0.18; }
-    this.g.position.set(x + fx * off, 0, z + fz * off); this.g.rotation.y = heading;
+    if (!ov && (mode === 'spar' || mode === 'drill')) { const bump = Math.max(0, Math.sin(Math.min(1, Math.max(0, (u - 0.3) / 0.45)) * Math.PI)); off = attacker ? bump * 0.35 : -bump * 0.18; }
+    this.g.position.set(x + fx * off, this.yOff || 0, z + fz * off); this.g.rotation.y = heading;
     this.mixer.update(dt);
     this.g.updateMatrixWorld(true);
-    const want = mode === 'walk' || mode === 'idle' ? 0 : 1; this.pw += (want - this.pw) * Math.min(1, dt * 6);
+    const want = ov ? (ov.R || ov.L ? 1 : 0) : mode === 'walk' || mode === 'idle' ? 0 : 1; this.pw += (want - this.pw) * Math.min(1, dt * 6);
     const w = this.pw, right = [-fz, 0, fx], fw = [fx, 0, fz];
     const toW = v => new THREE.Vector3(right[0] * v[0] + fw[0] * v[2], v[1], right[2] * v[0] + fw[2] * v[2]).normalize();
     let R = null, L = null;
-    if (mode === 'spar' || mode === 'drill') {
+    if (ov) { R = ov.R; L = ov.L; if (ov.twist) twistBone(this.b.spine, ov.twist); }
+    else if (mode === 'spar' || mode === 'drill') {
       if (attacker) { R = u < 0.35 ? pl(P.guardR, P.windR, ss(u / 0.35)) : u < 0.5 ? pl(P.windR, P.strikeR, ss((u - 0.35) / 0.15)) : u < 0.8 ? pl(P.strikeR, P.guardR, ss((u - 0.5) / 0.3)) : P.guardR; L = P.guardL; }
       else { R = P.guardR; const bl = u > 0.25 && u < 0.7 ? 1 : u > 0.15 && u <= 0.25 ? (u - 0.15) / 0.1 : u >= 0.7 && u < 0.8 ? 1 - (u - 0.7) / 0.1 : 0; L = pl(P.guardL, P.blockL, ss(bl)); }
     } else if (mode === 'inst') { R = pl(P.guardR, P.pointR, ss(Math.max(0, Math.sin(u * Math.PI * 2)))); L = null; }
     else if (mode === 'bow') { R = P.bowR; L = P.bowL; }
     else if (mode === 'work') { R = u < 0.6 ? pl(P.hamDnR, P.hamUpR, ss(u / 0.6)) : pl(P.hamUpR, P.hamDnR, ss((u - 0.6) / 0.4)); }
     const b = this.b;
-    if (R) { aim(b.rA, b.rF, toW(R[0]), w); aim(b.rF, b.rH, toW(R[1]), w); }
-    if (L) { aim(b.lA, b.lF, toW(L[0]), w); aim(b.lF, b.lH, toW(L[1]), w); }
+    const wl = ov ? 1 : w;
+    if (R) { aim(b.rA, b.rF, toW(R[0]), ov ? Math.max(w, 0.85) : w); aim(b.rF, b.rH, toW(R[1]), ov ? Math.max(w, 0.85) : w); }
+    if (L) { aim(b.lA, b.lF, toW(L[0]), ov ? Math.max(w, 0.85) : w); aim(b.lF, b.lH, toW(L[1]), ov ? Math.max(w, 0.85) : w); }
     this.placeProps(fx, fz);
   }
   placeProps(fx, fz) {
