@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d10">
+<title>The Living World — Prototype 001</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="vignette"></div>
+<div id="labels"></div>
+<header id="top">
+  <div class="brand">THE LIVING WORLD<span>Prototype 001 · The First Settlement</span></div>
+  <div class="stats"><span id="clock">Day 1 · 06:30</span><span>🪵 <b id="wood">0</b></span><span>🪨 <b id="stone">0</b></span><span>🌾 <b id="food">0</b></span></div>
+</header>
+<div id="followPill" class="pill hidden"><span id="followName"></span><button id="stopFollow">Stop following</button></div>
+<div id="modeBar" class="pill hidden"><span id="modeText"></span><div class="btns" id="modeBtns"></div></div>
+<div id="toast"></div>
+<section id="sheet" class="hidden"></section>
+<nav id="nav">
+  <button data-tab="build"><i>⚒</i>Build</button>
+  <button data-tab="people"><i>☗</i>People</button>
+  <button data-tab="army"><i>⚔</i>Army</button>
+  <button data-tab="time"><i>◐</i><span id="speedLbl">Time 1×</span></button>
+</nav>
+<div id="loading">THE LIVING WORLD<small>raising the settlement…</small></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
