@@ -1,5 +1,7 @@
 // Pure-data simulation (no rendering). Struct-of-arrays so it scales to thousands of
 // entities; decisions are utility-scored and staggered, never hour-by-hour scripts (v2 §C).
+import { setDynamic, steer, resolve } from './collide.js';
+import { defaultWeapon, makeProf } from './weapons.js';
 import { BUILDINGS, WALL_R, BUILD_TYPES, YARD_SLOTS } from './data.js';
 
 export const A = { IDLE:0, WORK:1, EAT:2, REST:3, SOCIAL:4, TRAIN:5, PATROL:6, BUILD:7, FIGHT:8, SHELTER:9 };
@@ -21,6 +23,7 @@ export function createSim(roster) {
     ctrl: -1, alarm: false, hp: new Float32Array(n).fill(100), grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
   };
   s.byId = Object.fromEntries(s.buildings.map(b => [b.id, b]));
+  s.weapon = roster.map(r => defaultWeapon(r)); s.prof = roster.map((r, i) => makeProf(r, r.captain ? 4 : r.soldier ? 2.2 : r.age > 50 ? 1 : .5, s.weapon[i]));
   rebuildObstacles(s);
   for (let i = 0; i < n; i++) {
     const h = s.byId[roster[i].home], p = doorPoint(h);
@@ -35,6 +38,16 @@ export function createSim(roster) {
 export function rebuildObstacles(s) {
   s.obstacles = s.buildings.filter(b => SOLID.has(b.type)).map(b => ({ x: b.x, z: b.z, r: Math.max(b.w, b.d) * 0.55 }));
   for (const st of s.sites) s.obstacles.push({ x: st.x, z: st.z, r: Math.max(st.w, st.d) * 0.45 });
+  // solid footprints (boxes) + yard/range rail fences (long sides only; short sides stay open)
+  const solid = [];
+  for (const b of s.buildings) {
+    if (b.type === 'well') solid.push({ x: b.x, z: b.z, r: 1.4 });
+    else if (b.type === 'gate') continue;
+    else if (SOLID.has(b.type)) solid.push({ x: b.x, z: b.z, hw: b.w / 2, hd: b.d / 2 });
+    else if (b.type === 'yard' || b.type === 'range') for (const sz of [-1, 1]) for (const sx of [-1, 1]) solid.push({ x: b.x + sx * (b.w / 4 + .9), z: b.z + sz * b.d / 2, hw: b.w / 4 - .9, hd: .12 }); // 3.6m gate gap mid-rail
+  }
+  for (const st of s.sites) solid.push({ x: st.x, z: st.z, hw: st.w / 2, hd: st.d / 2 });
+  setDynamic(solid);
 }
 
 function doorPoint(b) {
@@ -122,19 +135,12 @@ export function step(s, dtReal, gameMinPerSec) {
   }
 }
 
+const _p = { x: 0, z: 0 };
 function moveTo(s, i, dt, gm) {
   let dx = s.tx[i] - s.x[i], dz = s.tz[i] - s.z[i]; const dist = Math.hypot(dx, dz);
   const sp = s.speed[i] * Math.min(3, Math.max(1, gm / 2)) ;
   if (dist < 0.7) { s.phase[i] = 1; s.vx[i] = s.vz[i] = 0; s.actEnd[i] += s.time; return; }
-  dx /= dist; dz /= dist; let fx = dx, fz = dz;
-  for (const o of s.obstacles) { // circle avoidance with tangential slide
-    const ox = s.x[i] - o.x, oz = s.z[i] - o.z, od = Math.hypot(ox, oz), R = o.r + 1.8;
-    if (od < R && od > 1e-3 && Math.hypot(s.tx[i] - o.x, s.tz[i] - o.z) > o.r * 0.9) {
-      const w = (R - od) / R * 2.2, nx = ox / od, nz = oz / od; let tx = -nz, tz = nx;
-      if (tx * dx + tz * dz < 0) { tx = -tx; tz = -tz; }
-      fx += nx * w * .6 + tx * w; fz += nz * w * .6 + tz * w;
-    }
-  }
+  dx /= dist; dz /= dist; let [fx, fz] = steer(s.x[i], s.z[i], dx, dz, s.tx[i], s.tz[i], i % 2 ? 1 : -1);
   const k = ((s.x[i] / 4) | 0) * 1000 + ((s.z[i] / 4) | 0);
   for (const kk of [k, k + 1, k - 1, k + 1000, k - 1000]) for (const j of s.grid.get(kk) || []) {
     if (j === i) continue; const ox = s.x[i] - s.x[j], oz = s.z[i] - s.z[j], d = ox * ox + oz * oz;
@@ -142,7 +148,12 @@ function moveTo(s, i, dt, gm) {
   }
   const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
   s.vx[i] += (fx * sp - s.vx[i]) * Math.min(1, dt * 6); s.vz[i] += (fz * sp - s.vz[i]) * Math.min(1, dt * 6);
-  s.x[i] += s.vx[i] * dt; s.z[i] += s.vz[i] * dt;
+  const px = s.x[i], pz = s.z[i]; s.x[i] += s.vx[i] * dt; s.z[i] += s.vz[i] * dt;
+  _p.x = s.x[i]; _p.z = s.z[i]; resolve(_p, .35, px, pz); s.x[i] = _p.x; s.z[i] = _p.z;
+  for (const kk of [k, k + 1, k - 1, k + 1000, k - 1000]) for (const j of s.grid.get(kk) || []) { // hard radius separation
+    if (j === i) continue; const ox = s.x[i] - s.x[j], oz = s.z[i] - s.z[j], d = Math.hypot(ox, oz);
+    if (d < .7 && d > 1e-3) { const p = (.7 - d) / 2; s.x[i] += ox / d * p; s.z[i] += oz / d * p; if (s.phase[j] === 0 && j !== s.ctrl) { s.x[j] -= ox / d * p; s.z[j] -= oz / d * p; } }
+  }
   const rr = Math.hypot(s.x[i], s.z[i]); // stay inside palisade except through gate
   if (rr > WALL_R - 1.5 && Math.abs(s.x[i]) > 5) { s.x[i] *= (WALL_R - 1.5) / rr; s.z[i] *= (WALL_R - 1.5) / rr; }
   s.heading[i] = Math.atan2(s.vx[i], s.vz[i]);
@@ -153,7 +164,7 @@ function perform(s, i, dm, dh) {
   if (act === A.EAT) { s.hunger[i] = clamp(s.hunger[i] - dh * 1.4); s.res.food = Math.max(0, s.res.food - dh * 0.6); }
   else if (act === A.SOCIAL) s.social[i] = clamp(s.social[i] - dh * 0.8);
   else if (act === A.WORK) { if (r.work === 'farms') s.res.food += dh * 1.2; if (r.builder) { s.res.wood += dh * 1.6; s.res.stone += dh * 0.9; } s.social[i] = clamp(s.social[i] - dh * .1); }
-  else if (act === A.TRAIN) s.skill[i] += dh * (s.order[i] ? 0.6 : 0.3);
+  else if (act === A.TRAIN) { s.skill[i] += dh * (s.order[i] ? 0.6 : 0.3); const w = s.weapon[i]; s.prof[i][w] = Math.min(10, s.prof[i][w] + dh * .05); }
   else if (act === A.BUILD) {
     const st = s.sites[0];
     if (!st) { s.phase[i] = 2; return; }

@@ -5,7 +5,18 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SU from 'three/addons/utils/SkeletonUtils.js';
+import { WEAPONS, weaponMesh, plankShield, defaultWeapon } from './weapons.js';
 
+// Attach shared retargeted CC0 clips (Quaternius UAL, baked by ../retarget/retarget.html) to a Grab3D rig.
+// Hips.position in the bake is a delta in hip-heights; rescale it to this rig's hip rest height.
+export function addClips(base, json) {
+  if (base.rig !== 'meshy') return;
+  const hips = base.scene.getObjectByName('Hips'), h0 = hips.position.clone();
+  const clips = json.map(j => { const c = THREE.AnimationClip.parse(j); for (const t of c.tracks) if (t.name === 'Hips.position') { const v = t.values; for (let k = 0; k < v.length; k += 3) { v[k] = h0.x + v[k] * h0.y; v[k + 1] = h0.y + v[k + 1] * h0.y; v[k + 2] = h0.z + v[k + 2] * h0.y; } } return c; });
+  const sl = clips.find(c => c.name === 'Slash'); if (sl) { const c2 = sl.clone(); c2.name = 'Slash2'; clips.push(c2); }
+  const th = clips.find(c => c.name === 'Thrust'); if (th) { const c2 = th.clone(); c2.name = 'Thrust2'; clips.push(c2); }
+  base.animations = base.animations.filter(a => !clips.some(c => c.name === a.name)).concat(clips);
+}
 export async function loadBase(url) { return prep(await new GLTFLoader().loadAsync(url)); }
 // Two rig families: Mixamo ('mixamorig*' bones, faces -Z, clips Idle/Walk/Run) and the Grab3D/Meshy
 // 24-bone rig (no prefix, faces +Z, clips walk/run only). For the latter we build an Idle from the
@@ -24,7 +35,7 @@ function prep(g) {
   return g;
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), _f = new THREE.Vector3(), _x = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion();
 function aim(bone, child, dir, w) {
   if (w <= 0.001) return;
@@ -60,50 +71,112 @@ export function makeShieldMat(woodTex, color) {
   return new THREE.MeshStandardMaterial({ map: woodTex, color, roughness: 0.85 });
 }
 
+// ---- soldier variety: deterministic per roster id ----
+const TINTS = ['#ffffff', '#c9d2e0', '#e2cfb0', '#b9c9b4', '#d9b8b0', '#c8c0d8', '#a8b4bf', '#e6dccb'];
+const CAPES = ['#6e1d1d', '#1f3550', '#3c4a2a', '#5a4632', '#2d2d33', '#7a5a1c'];
+export function soldierStyle(r) {
+  const h = (r.id * 2654435761) >>> 0, pickh = (a, sh) => a[(h >>> sh) % a.length];
+  const levy = /recruit/i.test(r.role || '');
+  return { helm: r.captain ? 'none' : levy ? pickh(['kettle', 'nasal', 'none', 'kettle', 'great'], 3) : pickh(['great', 'nasal', 'great', 'kettle', 'none'], 3),
+    cape: r.captain || (!levy && (h >>> 7) % 3 === 0), capeCol: r.accent || pickh(CAPES, 9), tint: r.captain ? '#ffffff' : pickh(TINTS, 11),
+    build: .93 + ((h >>> 13) % 17) / 100, height: .95 + ((h >>> 17) % 11) / 100 };
+}
+const _hv = new THREE.Vector3(), _hv2 = new THREE.Vector3(), _hq = new THREE.Quaternion();
+function helmMesh(kind) {
+  const g = new THREE.Group(), add = (geo, mat, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(0, y, z); m.castShadow = true; g.add(m); return m; };
+  if (kind === 'great') { // closed great helm: flat top, eye slit, breaths — hides the face entirely
+    add(new THREE.CylinderGeometry(.135, .145, .3, 12), steel, .02); add(new THREE.CylinderGeometry(.12, .135, .03, 12), steel, .18);
+    add(new THREE.BoxGeometry(.2, .018, .02), darkIron, .06, .14); add(new THREE.BoxGeometry(.022, .14, .02), steel, -.02, .145);
+  } else if (kind === 'kettle') { add(new THREE.SphereGeometry(.13, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), steel, .05); add(new THREE.CylinderGeometry(.22, .22, .012, 16), steel, .05); }
+  else if (kind === 'nasal') { add(helmGeo, steel, .0); add(nasalGeo, steel, -.0, .145); }
+  return g;
+}
+const capeGeo = (() => { const g = new THREE.PlaneGeometry(.44, .9, 3, 5); g.translate(0, -.45, 0); const p = g.attributes.position; for (let k = 0; k < p.count; k++) { const y = p.getY(k); p.setZ(k, -Math.pow(-y, 1.3) * .16 + Math.pow(Math.abs(p.getX(k)) * 4, 2) * .05); } g.computeVertexNormals(); return g; })();
+// per-material skin tone (head region only, skin-coloured texels) + cloth/armour tint elsewhere
+function skinTintShader(mat, tone, tint, headY, band) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uTone = { value: tone }; sh.uniforms.uTint = { value: tint }; sh.uniforms.uHead = { value: new THREE.Vector2(headY, band) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vH;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = position.y;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform vec3 uTone; uniform vec3 uTint; uniform vec2 uHead;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\nfloat hdz = smoothstep(uHead.x - uHead.y, uHead.x + uHead.y, vH); float skn = clamp((diffuseColor.r - diffuseColor.b) * 3.5 - .15, 0., 1.) * hdz;\ndiffuseColor.rgb *= mix(uTint, vec3(1.), hdz) * mix(vec3(1.), uTone, skn);');
+  };
+  mat.customProgramCacheKey = () => 'skintint';
+}
+const REF_SKIN = new THREE.Color('#d9a382');
+
 export class Char {
   constructor(base, scene, r, mats) {
-    const mix = base.rig === 'mixamo'; this.real = !mix;
+    this.r = r; const mix = base.rig === 'mixamo'; this.real = !mix;
     this.root = SU.clone(base.scene); if (mix) this.root.rotation.y = Math.PI; // mixamo faces -Z; turn to +Z
     this.g = new THREE.Group(); this.g.add(this.root); scene.add(this.g);
     const tint = new THREE.Color(r.skinTint || r.cloth).multiplyScalar(1.5);
     if (mix) this.root.traverse(o => { if (o.isMesh) { if (/visor/i.test(o.name)) { o.visible = false; return; } o.material = o.material.clone(); o.material.color.copy(tint); o.material.roughness = 0.9; o.material.metalness = 0.1; o.castShadow = true; o.frustumCulled = false; } });
-    else this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (r.tintReal) { o.material = o.material.clone(); o.material.color.set('#ffffff').lerp(new THREE.Color(r.tintReal), 0.35); } } });
+    else {
+      this.style = r.soldier && r.id < 100 ? soldierStyle(r) : null;
+      const sk = new THREE.Color(r.skin || '#d9a382'), tone = new THREE.Vector3(Math.min(1.1, sk.r / REF_SKIN.r), Math.min(1.1, sk.g / REF_SKIN.g), Math.min(1.1, sk.b / REF_SKIN.b));
+      const tc = new THREE.Color(this.style ? this.style.tint : '#ffffff'), tint = new THREE.Vector3(tc.r, tc.g, tc.b);
+      this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false;
+        if (r.id < 100) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, H = bb.max.y - bb.min.y; o.material = o.material.clone(); skinTintShader(o.material, tone, tint, bb.min.y + H * .845, H * .012); } } });
+    }
     const B = n => this.root.getObjectByName((mix ? 'mixamorig' : '') + n);
-    this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B(mix ? 'Spine2' : 'Spine') };
+    this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B(mix ? 'Spine2' : 'Spine'), headEnd: mix ? null : B('head_end') };
+    if (!mix && this.b.head) { this.g.updateMatrixWorld(true); this.hq0 = this.b.head.getWorldQuaternion(new THREE.Quaternion()).invert(); }
     this.mixer = new THREE.AnimationMixer(this.root);
     this.acts = {}; for (const c of base.animations) this.acts[c.name] = this.mixer.clipAction(c);
     this.cur = this.acts.Idle; this.cur.play(); this.mixer.update(Math.random() * 3);
     this.props = new THREE.Group(); scene.add(this.props);
-    this.soldier = !!r.soldier; this.bow = r.name.startsWith('Eveline') || r.name.startsWith('Roran');
+    this.soldier = !!r.soldier;
     const cloth = new THREE.MeshStandardMaterial({ color: r.cloth, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex });
     if (mix) { this.skirt = new THREE.Mesh(skirtGeo, cloth); this.skirt.castShadow = true; this.props.add(this.skirt); }
     if (this.soldier) {
       if (!r.noHelm && mix) { this.helm = new THREE.Group(); const h = new THREE.Mesh(helmGeo, steel); h.castShadow = true; this.helm.add(h);
       const n = new THREE.Mesh(nasalGeo, steel); n.position.set(0, -0.02, 0.15); this.helm.add(n); this.props.add(this.helm); }
-      if (!this.bow) {
-        this.sword = new THREE.Group(); this.sword.add(new THREE.Mesh(swordGeo, steel), new THREE.Mesh(hiltGeo, darkIron)); this.props.add(this.sword);
-        if (!r.noShield) { this.shield = new THREE.Group(); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 20), mats.shield[r.id % mats.shield.length]); sh.rotation.x = Math.PI / 2; sh.castShadow = true;
-        const boss = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkIron); boss.rotation.x = Math.PI / 2; boss.position.z = 0.02;
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 4, 24), darkIron); this.shield.add(sh, boss, rim); this.props.add(this.shield); }
-      } else {
-        this.bowM = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.015, 4, 16, Math.PI * 0.9), mats.woodDark); this.props.add(this.bowM);
-      }
+      this.mats = mats; this.setWeapon(r.weapon || defaultWeapon(r));
+      if (this.style) { if (this.style.helm !== 'none') { this.helm = helmMesh(this.style.helm); this.props.add(this.helm); }
+        if (this.style.cape) { this.cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({ color: this.style.capeCol, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex })); this.cape.castShadow = true; this.props.add(this.cape); } }
     } else if (mix) {
       this.hood = new THREE.Mesh(hoodGeo, new THREE.MeshStandardMaterial({ color: r.hair, roughness: 1 })); this.props.add(this.hood);
     }
     const sc = r.scale ? r.scale : r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; if (!mix) { const k = 1.8 / base.h; this.root.scale.setScalar(k); }
-    this.g.scale.set(r.dwarf ? 0.95 : sc, sc, r.dwarf ? 0.95 : sc);
+    const st = this.style; this.g.scale.set((r.dwarf ? 0.95 : sc) * (st ? st.build : 1), sc * (st ? st.height : 1), (r.dwarf ? 0.95 : sc) * (st ? st.build : 1));
     this.pw = 0; this.lw = 0; this.r = r;
   }
-  setLoco(name, speed = 1) {
-    const a = this.acts[name]; if (a !== this.cur) { a.reset().play(); this.cur.crossFadeTo(a, 0.25, false); this.cur = a; }
+  setWeapon(id) {
+    for (const k of ['sword', 'shield', 'bowM']) if (this[k]) { this.props.remove(this[k]); this[k] = null; }
+    const W = WEAPONS[id] || WEAPONS.sword_shield, r = this.r, mats = this.mats; this.weapon = id; this.bow = !!W.bow;
+    if (W.bow) { this.bowM = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.015, 4, 16, Math.PI * 0.9), mats.woodDark); this.props.add(this.bowM); return; }
+    this.sword = weaponMesh(id); this.props.add(this.sword);
+    if (W.shield) {
+      if (r.plank) this.shield = plankShield();
+      else { this.shield = new THREE.Group(); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 20), mats.shield[r.id % mats.shield.length]); sh.rotation.x = Math.PI / 2; sh.castShadow = true;
+        const boss = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkIron); boss.rotation.x = Math.PI / 2; boss.position.z = 0.02;
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 4, 24), darkIron); this.shield.add(sh, boss, rim); }
+      this.props.add(this.shield);
+    }
+  }
+  setLoco(name, speed = 1, fade = 0.25) {
+    const a = this.acts[name] || this.acts.Idle; if (a !== this.cur) { a.reset(); a.setLoop(THREE.LoopRepeat); a.clampWhenFinished = false; a.play(); this.cur.crossFadeTo(a, fade, false); this.cur = a; }
     a.timeScale = speed;
+  }
+  // ct = normalised clip time we drive ourselves (synced to move timing); once = play through and hold
+  playClip(name, ct, once) {
+    const a = this.acts[name]; if (!a) return this.setLoco('Idle');
+    if (a !== this.cur) { a.reset(); a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat); a.clampWhenFinished = !!once; a.play(); this.cur.crossFadeTo(a, 0.12, false); this.cur = a; }
+    if (ct != null) { a.timeScale = 0; a.time = Math.min(.999, Math.max(0, ct)) * a.getClip().duration; } else a.timeScale = 1;
   }
   // mode: 'walk' | 'idle' | 'spar' | 'drill' | 'inst' | 'bow' | 'work'; u = phase 0..1; attacker flag for spar
   update(dt, x, z, heading, mode, u = 0, attacker = true, speed = 0, ov = null) {
-    let off = 0;
-    if (mode === 'walk') this.setLoco(speed > 3.2 ? 'Run' : 'Walk', speed > 3.2 ? speed / 5 : speed / 1.6);
-    else this.setLoco('Idle', 1);
+    this.spd = mode === 'walk' ? speed : 0;
+    let off = 0; const rc = this.real && ov && ov.clip, gob = this.r.id >= 100;
+    if (rc) this.playClip(ov.clip, ov.ct, ov.once);
+    else if (mode === 'walk') this.setLoco(speed > 3.2 ? 'Run' : 'Walk', speed > 3.2 ? speed / 5 : speed / 1.6);
+    else if (this.real) {
+      if ((mode === 'spar' || mode === 'drill') && attacker) this.playClip(mode === 'drill' ? 'Thrust' : 'Slash', u < .8 ? u / .8 : .999);
+      else if (mode === 'spar' || mode === 'drill' || ov || gob) this.setLoco('SwordIdle', 1);
+      else if (mode === 'inst') this.setLoco('Talk', 1);
+      else if (mode === 'work') this.setLoco('Hammer', 1);
+      else this.setLoco('Idle', 1);
+    } else this.setLoco('Idle', 1);
     const fx = Math.sin(heading), fz = Math.cos(heading);
     // footwork: attackers lunge in on the strike, defenders give ground
     if (!ov && (mode === 'spar' || mode === 'drill')) { const bump = Math.max(0, Math.sin(Math.min(1, Math.max(0, (u - 0.3) / 0.45)) * Math.PI)); off = attacker ? bump * 0.35 : -bump * 0.18; }
@@ -114,7 +187,7 @@ export class Char {
     const w = this.pw, right = [-fz, 0, fx], fw = [fx, 0, fz];
     const toW = v => new THREE.Vector3(right[0] * v[0] + fw[0] * v[2], v[1], right[2] * v[0] + fw[2] * v[2]).normalize();
     let R = null, L = null;
-    if (ov) { R = ov.R; L = ov.L; if (ov.twist) twistBone(this.b.spine, ov.twist); }
+    if (ov) { R = ov.R; L = ov.L; if (ov.twist) twistBone(this.b.spine, ov.twist * (this.real ? .5 : 1)); }
     else if (mode === 'spar' || mode === 'drill') {
       if (attacker) { R = u < 0.35 ? pl(P.guardR, P.windR, ss(u / 0.35)) : u < 0.5 ? pl(P.windR, P.strikeR, ss((u - 0.35) / 0.15)) : u < 0.8 ? pl(P.strikeR, P.guardR, ss((u - 0.5) / 0.3)) : P.guardR; L = P.guardL; }
       else { R = P.guardR; const bl = u > 0.25 && u < 0.7 ? 1 : u > 0.15 && u <= 0.25 ? (u - 0.15) / 0.1 : u >= 0.7 && u < 0.8 ? 1 - (u - 0.7) / 0.1 : 0; L = pl(P.guardL, P.blockL, ss(bl)); }
@@ -122,21 +195,24 @@ export class Char {
     else if (mode === 'bow') { R = P.bowR; L = P.bowL; }
     else if (mode === 'work') { R = u < 0.6 ? pl(P.hamDnR, P.hamUpR, ss(u / 0.6)) : pl(P.hamUpR, P.hamDnR, ss((u - 0.6) / 0.4)); }
     const b = this.b;
-    if (this.real && !R && !L && mode !== 'walk') { aim(b.rA, b.rF, toW(P.restR[0]), 1 - w); aim(b.rF, b.rH, toW(P.restR[1]), 1 - w); aim(b.lA, b.lF, toW(P.restL[0]), 1 - w); aim(b.lF, b.lH, toW(P.restL[1]), 1 - w); }
+    if (this.real && mode === 'work') R = null;
     const wl = ov ? 1 : w;
-    if (R) { aim(b.rA, b.rF, toW(R[0]), ov ? Math.max(w, 0.85) : w); aim(b.rF, b.rH, toW(R[1]), ov ? Math.max(w, 0.85) : w); }
-    if (L) { aim(b.lA, b.lF, toW(L[0]), ov ? Math.max(w, 0.85) : w); aim(b.lF, b.lH, toW(L[1]), ov ? Math.max(w, 0.85) : w); }
+    const ow = this.real ? (ov ? (ov.ow ?? .55) : w * .5) : ov ? Math.max(w, 0.85) : w;
+    if (R && ow > 0) { aim(b.rA, b.rF, toW(R[0]), ow); aim(b.rF, b.rH, toW(R[1]), ow); }
+    if (L && ow > 0) { aim(b.lA, b.lF, toW(L[0]), this.real && ov && ov.blk ? .85 : ow); aim(b.lF, b.lH, toW(L[1]), this.real && ov && ov.blk ? .85 : ow); }
     this.placeProps(fx, fz);
   }
   placeProps(fx, fz) {
     const b = this.b, yaw = Math.atan2(fx, fz), s = this.g.scale.y;
     const hp = b.hips.getWorldPosition(new THREE.Vector3()); if (this.skirt) this.skirt.position.set(hp.x, hp.y - 0.12 * s, hp.z); if (this.skirt) { this.skirt.rotation.set(0, yaw, 0); this.skirt.scale.setScalar(s); }
     const hd = b.head.getWorldPosition(new THREE.Vector3());
-    if (this.helm) { this.helm.position.set(hd.x, hd.y + 0.04 * s, hd.z); this.helm.rotation.set(0, yaw, 0); this.helm.scale.setScalar(s); }
+    if (this.helm && this.real) { const he = this.b.headEnd; he.getWorldPosition(_hv2); const hl = _hv2.distanceTo(hd); _hv.copy(hd).lerp(_hv2, .5); this.helm.position.copy(_hv); b.head.getWorldQuaternion(_hq); this.helm.quaternion.copy(_hq); if (this.hq0) this.helm.quaternion.multiply(this.hq0); this.helm.scale.setScalar(hl / .26); }
+    else if (this.helm) { this.helm.position.set(hd.x, hd.y + 0.04 * s, hd.z); this.helm.rotation.set(0, yaw, 0); this.helm.scale.setScalar(s); }
+    if (this.cape) { const sp = b.spine.getWorldPosition(_hv); this.cape.position.set(sp.x - fx * .15 * s, sp.y + .14 * s, sp.z - fz * .15 * s); this.cape.rotation.set(.1 + Math.min(.5, (this.spd || 0) * .1), yaw, 0, 'YXZ'); this.cape.scale.set(s * (this.style?.build || 1), s, s); }
     if (this.hood) { this.hood.position.set(hd.x, hd.y + 0.06 * s, hd.z); this.hood.rotation.set(-0.3, yaw, 0); this.hood.scale.setScalar(s); }
     if (this.sword) {
       const h = b.rH.getWorldPosition(new THREE.Vector3()), f = b.rF.getWorldPosition(new THREE.Vector3()); const d = h.clone().sub(f).normalize();
-      this.sword.position.copy(h); this.sword.quaternion.setFromUnitVectors(UP, d); this.sword.scale.setScalar(s * (this.r.weaponScale || 1));
+      this.sword.position.copy(h); { const fw = _f.set(fx, 0, fz); _x.copy(fw).addScaledVector(d, -fw.dot(d)).normalize(); _z.crossVectors(_x, d); _m.makeBasis(_x, d, _z); this.sword.quaternion.setFromRotationMatrix(_m); } this.sword.scale.setScalar(s * (this.r.weaponScale || 1));
     }
     if (this.shield) {
       const lf = b.lF.getWorldPosition(new THREE.Vector3()), lh = b.lH.getWorldPosition(new THREE.Vector3()); const mid = lf.clone().lerp(lh, 0.55);

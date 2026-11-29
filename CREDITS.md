@@ -13,3 +13,8 @@
 
 ## Characters, pass 4 (CC0)
 - `assets/models/goblin.glb`, `warrior.glb` and `knight.glb` come from Grab3D (https://grab3d.com): "Goblin Tinkerer", "Leather Armor Warrior" and "Armored Knight", rigged versions, licensed **CC0 1.0** with no login. Grab3D says its base meshes are AI-generated (Meshy) and then cleaned up in Blender. We cut each mesh from about 300k to about 10–12k triangles and shrank the textures to 1024 px with glTF-Transform (weld, simplify, resize, prune).
+
+## Animation, pass 5 (CC0)
+- `assets/models/anims.json`: clips from the **Quaternius Universal Animation Library (Standard)**, CC0 1.0 (https://quaternius.itch.io/universal-animation-library, free "name your own price" download with no login). We retargeted them offline onto the shared Grab3D 24-bone rig with a world-space rest-pose-aligned bake (the tool is in `../retarget/retarget.html`, outside the site). Clips used: Idle, Sword_Idle, Sword_Attack, Punch_Cross/Jab, Hit_Chest/Head, Death01, Roll, Fixing_Kneeling, Idle_Talking, PickUp_Table, Sitting, Push.
+- `assets/models/villager.glb`: Grab3D "Medieval Villager" (rigged), CC0, decimated the same way as the other characters.
+- Weapons, helmets and capes are procedural low-poly meshes made in code.

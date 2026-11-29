@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { ROSTER, WALL_R, BUILD_TYPES, CAMPS } from './data.js';
 import { createSim, step, A, A_NAME, hourOf, canPlace, placeSite, orderTrain, orderPatrol, clearPatrol } from './sim.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { loadBase, Char, makeShieldMat } from './chars.js';
+import { loadBase, addClips, Char, makeShieldMat } from './chars.js';
 import { GoblinWorld, FX, poseOf } from './combat.js';
+import { addStatic, rebuild as rebuildCol } from './collide.js';
+import { WEAPONS, WEAPON_IDS } from './weapons.js';
 import { Player } from './player.js';
+import { updatePairs, trainPose } from './training.js';
 
 // ---------- renderer / scene ----------------------------------------------------------
 const canvas = document.getElementById('c');
@@ -23,12 +26,14 @@ const qw = parseFloat(new URLSearchParams(location.search).get('warp')); if (qw 
 const TL = new THREE.TextureLoader();
 function tex(name, rep = 1, srgb = true) { const t = TL.load(`assets/tex/${name}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 function pbr(n, rep = 1, color = '#ffffff', extra = {}) { return new THREE.MeshStandardMaterial({ map: tex(n + '_diff', rep), normalMap: tex(n + '_nor', rep, false), color, roughness: 0.92, ...extra }); }
-const [charBase, envTex, dirtImg, gobBase, warBase, knightBase] = await Promise.all([
+const [charBase, envTex, dirtImg, gobBase, warBase, knightBase, animJson, vilBase] = await Promise.all([
   loadBase('assets/models/Soldier.glb'),
   new RGBELoader().loadAsync('assets/hdri/env_1k.hdr'),
   new Promise(r => { const im = new Image(); im.onload = () => r(im); im.src = 'assets/tex/dirt_diff.jpg'; }),
   loadBase('assets/models/goblin.glb'), loadBase('assets/models/warrior.glb'), loadBase('assets/models/knight.glb'),
+  fetch('assets/models/anims.json').then(r => r.json()), loadBase('assets/models/villager.glb'),
 ]);
+for (const b of [gobBase, warBase, knightBase, vilBase]) addClips(b, animJson);
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(envTex).texture; envTex.dispose(); pm.dispose(); }
 const rand = (a, b) => a + Math.random() * (b - a);
 const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, metalness: 0, flatShading: true, ...o });
@@ -170,9 +175,9 @@ function makeBuilding(b) {
         s.add(box(2.4, .8, 1, MAT.wood, 0, .4, -.2)); s.add(box(.6, .5, .6, MAT.straw, rand(-1, 1), 1, -.2)); g.add(s); }
       torch(g, 0, 2.4, 0, false); break; }
     case 'yard': case 'range': {
-      const posts = []; for (let i = 0; i <= 8; i++) { posts.push([-w / 2 + i * w / 8, -d / 2], [-w / 2 + i * w / 8, d / 2]); } for (let i = 1; i < 6; i++) { posts.push([-w / 2, -d / 2 + i * d / 6], [w / 2, -d / 2 + i * d / 6]); }
+      const posts = []; for (let i = 0; i <= 8; i++) { if (i === 4) continue; posts.push([-w / 2 + i * w / 8, -d / 2], [-w / 2 + i * w / 8, d / 2]); } for (let i = 1; i < 6; i++) { posts.push([-w / 2, -d / 2 + i * d / 6], [w / 2, -d / 2 + i * d / 6]); }
       for (const [px, pz] of posts) g.add(box(.15, 1.1, .15, MAT.wood, px, .55, pz, false));
-      for (const s of [-1, 1]) { const r = box(w, .08, .08, MAT.wood, 0, .9, s * d / 2, false); g.add(r); }
+      for (const s of [-1, 1]) for (const sx of [-1, 1]) { const r = box(w / 2 - 1.8, .08, .08, MAT.wood, sx * (w / 4 + .9), .9, s * d / 2, false); g.add(r); } // gate gap mid-rail
       if (b.type === 'yard') { for (let i = 0; i < 4; i++) { const dm = new THREE.Group(); dm.position.set(-5 + i * 3.3, 0, -3); dm.add(box(.12, 1.8, .12, MAT.wood, 0, .9, 0)); dm.add(box(.55, .9, .45, MAT.straw, 0, 1.45, 0)); dm.add(box(1.2, .12, .12, MAT.wood, 0, 1.6, 0)); g.add(dm); }
         g.add(box(3, 1.6, .3, MAT.wood, 4, .8, 4)); for (let i = 0; i < 5; i++) g.add(box(.05, 2, .05, MAT.iron, 2.8 + i * .5, 1, 4.25)); }
       else for (let i = 0; i < 3; i++) { const t = new THREE.Mesh(new THREE.CylinderGeometry(.8, .8, .2, 16), MAT.straw); t.rotation.x = Math.PI / 2; t.position.set(-3 + i * 3, 1.4, -3.5); t.castShadow = true; g.add(t); g.add(box(.1, 1.4, .1, MAT.wood, -3 + i * 3, .7, -3.6)); }
@@ -209,6 +214,8 @@ sim.buildings.forEach(makeBuilding);
   const ci = new THREE.InstancedMesh(cg, M('#1e2a22'), crowns.length), ti = new THREE.InstancedMesh(tg, MAT.woodD, crowns.length), m4 = new THREE.Matrix4(), col = new THREE.Color();
   crowns.forEach(([x, y, z, s], i) => { m4.makeScale(s, s * rand(.9, 1.4), s).setPosition(x, y - .2, z); ci.setMatrixAt(i, m4); ti.setMatrixAt(i, m4); ci.setColorAt(i, col.setHSL(rand(.25, .36), rand(.15, .3), rand(.1, .17))); });
   ci.castShadow = true; ci.receiveShadow = true; scene.add(ci, ti);
+  for (const [x, , z, s] of crowns) if (Math.hypot(x, z) < 200) addStatic({ x, z, r: .4 * s });
+  rebuildCol();
   const mg = new THREE.ConeGeometry(1, 1, 6); const mi = new THREE.InstancedMesh(mg, M('#2a2f38'), 46);
   for (let i = 0; i < 46; i++) { const a = i / 46 * 6.28 + rand(-.05, .05), r = rand(330, 430), h = rand(60, 150); m4.makeScale(rand(60, 110), h, rand(60, 110)).setPosition(Math.cos(a) * r, h / 2 - 5, Math.sin(a) * r); mi.setMatrixAt(i, m4); }
   scene.add(mi);
@@ -234,7 +241,7 @@ const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ size: .25, co
 // ---------- NPC characters (rigged glTF + skeletal animation) ------------------------
 const charMats = { clothTex: tex('plaster_diff', 2), woodDark: MAT.woodD,
   shield: ['#8f272b', '#2f3a6b', '#9a7032', '#5a5a36'].map(c => makeShieldMat(tex('wood_diff', 1), c)) };
-const figs = ROSTER.map(r => { const c = new Char(r.captain ? knightBase : r.soldier ? warBase : charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
+const figs = ROSTER.map(r => { const c = new Char(r.captain || (r.soldier && r.id % 5 === 2 && !/recruit/i.test(r.role)) ? knightBase : r.soldier ? (/recruit/i.test(r.role) && r.id % 3 !== 0 ? vilBase : warBase) : charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
 const fx = new FX(scene);
 const raid = new GoblinWorld({ sim, scene, base: gobBase, mats: charMats, labels: document.getElementById('labels'), toast: t => toast(t), heightAt, camera, fx, flameTex, flames, figs });
 const player = new Player({ sim, figs, world: raid, fx, canvas, heightAt, toast: t => toast(t), onExit: i => { cam.tx = sim.x[i]; cam.tz = sim.z[i]; cam.dist = 30; } });
@@ -320,7 +327,7 @@ function npcCard() {
   const inside = !figs[i].g.visible ? ` <span style="color:#b5a98f">(inside)</span>` : '';
   openSheet(`<h2>${r.name}</h2><div class="sub">${r.role} · age ${r.age}${sim.order[i] ? ` · <span style="color:#c9a45c">order: ${sim.order[i].type}</span>` : ''}</div>
   <div class="task">${doing}${inside}<br><span style="color:#a99e88;font-size:12px">Why: ${sim.reason[i]}</span></div>
-  ${bar('Hunger', sim.hunger[i], 1)}${bar('Fatigue', sim.fatigue[i], 1)}${bar('Lonely', sim.social[i], 1)}${bar('Skill', Math.min(1, sim.skill[i] / 5))}
+  ${bar('Hunger', sim.hunger[i], 1)}${bar('Fatigue', sim.fatigue[i], 1)}${bar('Lonely', sim.social[i], 1)}${bar('Skill', Math.min(1, sim.skill[i] / 5))}<div class="prof">${WEAPON_IDS.map(w => `<span>${w === sim.weapon[i] ? '<b>' : ''}${WEAPONS[w].name}${w === sim.weapon[i] ? '</b>' : ''} ${sim.prof[i][w] | 0}<i style="width:${(sim.prof[i][w] * 4) | 0}px"></i></span>`).join('')}</div>
   <div class="row"><button class="btn gold" id="fol">${cam.follow === i ? 'Stop follow' : 'Follow camera'}</button><button class="btn crim" id="playAs">▶ Play as</button><button class="btn" id="trn">Train</button><button class="btn" id="cls">✕</button></div>`);
   $('fol').onclick = () => (cam.follow === i ? stopFollow() : startFollow(i));
   $('trn').onclick = () => { orderTrain(sim, i); toast(`${r.name.split(' ')[0]} heads to the ${r.name.startsWith('Eveline') ? 'archery range' : 'training yard'}.`); npcCard(); };
@@ -406,6 +413,7 @@ function frame() {
   embGeo.attributes.position.needsUpdate = true;
   // NPC visuals
   const showNames = !player.active && cam.follow < 0 && cam.dist < 55; renderer.shadowMap.needsUpdate = true;
+  updatePairs(sim, dt, fx, camera.position, A.TRAIN);
   for (let i = 0; i < sim.n; i++) {
     const f = figs[i], x = sim.x[i], z = sim.z[i], a = sim.action[i], ph = sim.phase[i];
     const b = sim.byId[ROSTER[i][a === A.REST ? 'home' : 'work']];
@@ -418,8 +426,9 @@ function frame() {
     if (fs) { ov = poseOf(fs) || {}; hd = fs.hd; f.hd = hd; const wsp = i === sim.ctrl ? player.speed : fs.walk || 0; mode = wsp > .2 ? 'walk' : 'idle'; sim.vx[i] = 0; f._sp = wsp; }
     else if (ph === 0 && sp > .2) mode = 'walk';
     else if (ph === 1 && a === A.TRAIN) {
-      const k = sim.slot[i], sl = k >= 0 ? sim.slots[k] : null;
-      if (ROSTER[i].name.startsWith('Eveline') || ROSTER[i].name.startsWith('Roran')) { mode = 'bow'; }
+      const k = sim.slot[i], sl = k >= 0 ? sim.slots[k] : null, tp = f.real ? trainPose(sim, i, dt, sl) : null;
+      if (tp) { ov = tp.ov; if (tp.hd != null) hd = tp.hd; mode = 'idle'; }
+      else if (ROSTER[i].name.startsWith('Eveline') || ROSTER[i].name.startsWith('Roran')) { mode = 'bow'; }
       else if (sl && sl.kind === 'inst') { mode = 'inst'; u = (t * .15 + i * .3) % 1; hd = sl.h; }
       else if (sl && (sl.kind === 'pairA' || sl.kind === 'pairB')) {
         const pk = sl.kind === 'pairA' ? k + 1 : k - 1, partner = sim.slots[pk].occ, ready = partner >= 0 && sim.phase[partner] === 1 && sim.action[partner] === A.TRAIN;
@@ -428,7 +437,7 @@ function frame() {
       } else { mode = 'drill'; u = (t / 1.9) % 1; hd = sl ? sl.h : hd; }
       f.hd = hd;
     } else if (ph === 1 && (a === A.WORK || a === A.BUILD) && (ROSTER[i].work === 'forge' || ROSTER[i].builder || ROSTER[i].work === 'farms')) { mode = 'work'; u = (t * .9 + i * .21) % 1; }
-    if (f.g.visible) { f.update(dt, x, z, hd, mode, u, att, fs ? f._sp : sp, ov); f.g.rotation.z = fs?.down ? Math.PI / 2 : 0; if (fs?.down) f.g.position.y = f.yOff + .15; }
+    if (f.g.visible) { f.update(dt, x, z, hd, mode, u, att, fs ? f._sp : sp, ov); if (!f.real) { f.g.rotation.z = fs?.down ? Math.PI / 2 : 0; if (fs?.down) f.g.position.y = f.yOff + .15; } }
     const lblOn = (showNames || i === selected) && f.g.visible;
     if (lblOn) { _v.set(x, 2.35, z).project(camera); if (_v.z < 1) { f.lbl.style.display = 'block'; f.lbl.style.left = ((_v.x + 1) / 2 * innerWidth) + 'px'; f.lbl.style.top = ((1 - _v.y) / 2 * innerHeight) + 'px'; f.lbl.classList.toggle('sel', i === selected); f.lbl.textContent = i === selected ? ROSTER[i].name : ROSTER[i].name.split(' ')[0]; } else f.lbl.style.display = 'none'; }
     else f.lbl.style.display = 'none';
