@@ -27,7 +27,7 @@ const TL = new THREE.TextureLoader();
 function tex(name, rep = 1, srgb = true) { const t = TL.load(`assets/tex/${name}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 function pbr(n, rep = 1, color = '#ffffff', extra = {}) { return new THREE.MeshStandardMaterial({ map: tex(n + '_diff', rep), normalMap: tex(n + '_nor', rep, false), color, roughness: 0.92, ...extra }); }
 const [charBase, envTex, dirtImg, gobBase, warBase, knightBase, animJson, vilBase, womBase, nobleWBase, kingBase] = await Promise.all([
-  loadBase('assets/models/Soldier.glb'),
+  null, // trooper body retired (pass 5): everyone is on Grab3D rigs
   new RGBELoader().loadAsync('assets/hdri/env_1k.hdr'),
   new Promise(r => { const im = new Image(); im.onload = () => r(im); im.src = 'assets/tex/dirt_diff.jpg'; }),
   loadBase('assets/models/goblin.glb'), loadBase('assets/models/warrior.glb'), loadBase('assets/models/knight.glb'),
