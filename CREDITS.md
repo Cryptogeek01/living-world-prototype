@@ -10,3 +10,6 @@
 
 ## Engine
 - three.js r170 (MIT): `vendor/three.module.min.js` plus GLTFLoader, RGBELoader, SkeletonUtils, BufferGeometryUtils addons.
+
+## Characters, pass 4 (CC0)
+- `assets/models/goblin.glb`, `warrior.glb` and `knight.glb` come from Grab3D (https://grab3d.com): "Goblin Tinkerer", "Leather Armor Warrior" and "Armored Knight", rigged versions, licensed **CC0 1.0** with no login. Grab3D says its base meshes are AI-generated (Meshy) and then cleaned up in Blender. We cut each mesh from about 300k to about 10–12k triangles and shrank the textures to 1024 px with glTF-Transform (weld, simplify, resize, prune).

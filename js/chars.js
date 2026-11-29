@@ -6,7 +6,23 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SU from 'three/addons/utils/SkeletonUtils.js';
 
-export async function loadBase(url) { return new GLTFLoader().loadAsync(url); }
+export async function loadBase(url) { return prep(await new GLTFLoader().loadAsync(url)); }
+// Two rig families: Mixamo ('mixamorig*' bones, faces -Z, clips Idle/Walk/Run) and the Grab3D/Meshy
+// 24-bone rig (no prefix, faces +Z, clips walk/run only). For the latter we build an Idle from the
+// walk frame where the feet pass each other, and normalise height so data 'scale' stays 'vs human'.
+function prep(g) {
+  const mix = !!g.scene.getObjectByName('mixamorigHips'); g.rig = mix ? 'mixamo' : 'meshy';
+  if (mix) return g;
+  g.scene.updateMatrixWorld(true); g.h = new THREE.Box3().setFromObject(g.scene).getSize(new THREE.Vector3()).y;
+  const walk = g.animations.find(a => /walk/i.test(a.name)), run = g.animations.find(a => /run/i.test(a.name));
+  walk.name = 'Walk'; if (run) run.name = 'Run';
+  const m = new THREE.AnimationMixer(g.scene), act = m.clipAction(walk).play(), lf = g.scene.getObjectByName('LeftFoot'), rf = g.scene.getObjectByName('RightFoot');
+  let best = 0, bd = 1e9; const a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0; i < 40; i++) { const t = walk.duration * i / 40; act.time = t; m.update(0); g.scene.updateMatrixWorld(true); lf.getWorldPosition(a); rf.getWorldPosition(b); const d = Math.abs(a.z - b.z); if (d < bd) { bd = d; best = t; } }
+  act.stop(); m.uncacheRoot(g.scene); g.idleT = best;
+  const idle = THREE.AnimationUtils.subclip(walk, 'Idle', Math.round(best * 30), Math.round(best * 30) + 1, 30); g.animations.push(idle);
+  return g;
+}
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _qi = new THREE.Quaternion(), _wq = new THREE.Quaternion(), _pq = new THREE.Quaternion();
@@ -28,6 +44,7 @@ const P = {
   bowL: [[-0.05, 0.12, 1], [0, 0.12, 1]], bowR: [[0.65, 0.15, -0.55], [-0.75, 0.05, 0.55]],
   hamUpR: [[0.5, 0.25, 0.45], [0.05, 1, 0.3]], hamDnR: [[0.3, -0.55, 0.6], [0, -0.6, 0.85]],
   pointR: [[0.25, 0.05, 1], [0.1, 0.2, 1]],
+  restR: [[0.12, -1, 0.02], [0.05, -1, 0.2]], restL: [[-0.12, -1, 0.02], [-0.05, -1, 0.2]],
 };
 
 const swordGeo = (() => { const g = new THREE.BoxGeometry(0.045, 0.85, 0.012); g.translate(0, 0.55, 0); return g; })();
@@ -45,21 +62,23 @@ export function makeShieldMat(woodTex, color) {
 
 export class Char {
   constructor(base, scene, r, mats) {
-    this.root = SU.clone(base.scene); this.root.rotation.y = Math.PI; // model faces -Z; turn to +Z
+    const mix = base.rig === 'mixamo'; this.real = !mix;
+    this.root = SU.clone(base.scene); if (mix) this.root.rotation.y = Math.PI; // mixamo faces -Z; turn to +Z
     this.g = new THREE.Group(); this.g.add(this.root); scene.add(this.g);
     const tint = new THREE.Color(r.skinTint || r.cloth).multiplyScalar(1.5);
-    this.root.traverse(o => { if (o.isMesh) { if (/visor/i.test(o.name)) { o.visible = false; return; } o.material = o.material.clone(); o.material.color.copy(tint); o.material.roughness = 0.9; o.material.metalness = 0.1; o.castShadow = true; o.frustumCulled = false; } });
-    const B = n => this.root.getObjectByName('mixamorig' + n);
-    this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B('Spine2') };
+    if (mix) this.root.traverse(o => { if (o.isMesh) { if (/visor/i.test(o.name)) { o.visible = false; return; } o.material = o.material.clone(); o.material.color.copy(tint); o.material.roughness = 0.9; o.material.metalness = 0.1; o.castShadow = true; o.frustumCulled = false; } });
+    else this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (r.tintReal) { o.material = o.material.clone(); o.material.color.set('#ffffff').lerp(new THREE.Color(r.tintReal), 0.35); } } });
+    const B = n => this.root.getObjectByName((mix ? 'mixamorig' : '') + n);
+    this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B(mix ? 'Spine2' : 'Spine') };
     this.mixer = new THREE.AnimationMixer(this.root);
     this.acts = {}; for (const c of base.animations) this.acts[c.name] = this.mixer.clipAction(c);
     this.cur = this.acts.Idle; this.cur.play(); this.mixer.update(Math.random() * 3);
     this.props = new THREE.Group(); scene.add(this.props);
     this.soldier = !!r.soldier; this.bow = r.name.startsWith('Eveline') || r.name.startsWith('Roran');
     const cloth = new THREE.MeshStandardMaterial({ color: r.cloth, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex });
-    this.skirt = new THREE.Mesh(skirtGeo, cloth); this.skirt.castShadow = true; this.props.add(this.skirt);
+    if (mix) { this.skirt = new THREE.Mesh(skirtGeo, cloth); this.skirt.castShadow = true; this.props.add(this.skirt); }
     if (this.soldier) {
-      if (!r.noHelm) { this.helm = new THREE.Group(); const h = new THREE.Mesh(helmGeo, steel); h.castShadow = true; this.helm.add(h);
+      if (!r.noHelm && mix) { this.helm = new THREE.Group(); const h = new THREE.Mesh(helmGeo, steel); h.castShadow = true; this.helm.add(h);
       const n = new THREE.Mesh(nasalGeo, steel); n.position.set(0, -0.02, 0.15); this.helm.add(n); this.props.add(this.helm); }
       if (!this.bow) {
         this.sword = new THREE.Group(); this.sword.add(new THREE.Mesh(swordGeo, steel), new THREE.Mesh(hiltGeo, darkIron)); this.props.add(this.sword);
@@ -69,10 +88,11 @@ export class Char {
       } else {
         this.bowM = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.015, 4, 16, Math.PI * 0.9), mats.woodDark); this.props.add(this.bowM);
       }
-    } else {
+    } else if (mix) {
       this.hood = new THREE.Mesh(hoodGeo, new THREE.MeshStandardMaterial({ color: r.hair, roughness: 1 })); this.props.add(this.hood);
     }
-    const sc = r.scale ? r.scale : r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; this.g.scale.set(r.dwarf ? 0.95 : sc, sc, r.dwarf ? 0.95 : sc);
+    const sc = r.scale ? r.scale : r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; if (!mix) { const k = 1.8 / base.h; this.root.scale.setScalar(k); }
+    this.g.scale.set(r.dwarf ? 0.95 : sc, sc, r.dwarf ? 0.95 : sc);
     this.pw = 0; this.lw = 0; this.r = r;
   }
   setLoco(name, speed = 1) {
@@ -102,6 +122,7 @@ export class Char {
     else if (mode === 'bow') { R = P.bowR; L = P.bowL; }
     else if (mode === 'work') { R = u < 0.6 ? pl(P.hamDnR, P.hamUpR, ss(u / 0.6)) : pl(P.hamUpR, P.hamDnR, ss((u - 0.6) / 0.4)); }
     const b = this.b;
+    if (this.real && !R && !L && mode !== 'walk') { aim(b.rA, b.rF, toW(P.restR[0]), 1 - w); aim(b.rF, b.rH, toW(P.restR[1]), 1 - w); aim(b.lA, b.lF, toW(P.restL[0]), 1 - w); aim(b.lF, b.lH, toW(P.restL[1]), 1 - w); }
     const wl = ov ? 1 : w;
     if (R) { aim(b.rA, b.rF, toW(R[0]), ov ? Math.max(w, 0.85) : w); aim(b.rF, b.rH, toW(R[1]), ov ? Math.max(w, 0.85) : w); }
     if (L) { aim(b.lA, b.lF, toW(L[0]), ov ? Math.max(w, 0.85) : w); aim(b.lF, b.lH, toW(L[1]), ov ? Math.max(w, 0.85) : w); }
@@ -109,7 +130,7 @@ export class Char {
   }
   placeProps(fx, fz) {
     const b = this.b, yaw = Math.atan2(fx, fz), s = this.g.scale.y;
-    const hp = b.hips.getWorldPosition(new THREE.Vector3()); this.skirt.position.set(hp.x, hp.y - 0.12 * s, hp.z); this.skirt.rotation.set(0, yaw, 0); this.skirt.scale.setScalar(s);
+    const hp = b.hips.getWorldPosition(new THREE.Vector3()); if (this.skirt) this.skirt.position.set(hp.x, hp.y - 0.12 * s, hp.z); if (this.skirt) { this.skirt.rotation.set(0, yaw, 0); this.skirt.scale.setScalar(s); }
     const hd = b.head.getWorldPosition(new THREE.Vector3());
     if (this.helm) { this.helm.position.set(hd.x, hd.y + 0.04 * s, hd.z); this.helm.rotation.set(0, yaw, 0); this.helm.scale.setScalar(s); }
     if (this.hood) { this.hood.position.set(hd.x, hd.y + 0.06 * s, hd.z); this.hood.rotation.set(-0.3, yaw, 0); this.hood.scale.setScalar(s); }

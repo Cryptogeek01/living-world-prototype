@@ -23,10 +23,11 @@ const qw = parseFloat(new URLSearchParams(location.search).get('warp')); if (qw 
 const TL = new THREE.TextureLoader();
 function tex(name, rep = 1, srgb = true) { const t = TL.load(`assets/tex/${name}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 function pbr(n, rep = 1, color = '#ffffff', extra = {}) { return new THREE.MeshStandardMaterial({ map: tex(n + '_diff', rep), normalMap: tex(n + '_nor', rep, false), color, roughness: 0.92, ...extra }); }
-const [charBase, envTex, dirtImg] = await Promise.all([
+const [charBase, envTex, dirtImg, gobBase, warBase, knightBase] = await Promise.all([
   loadBase('assets/models/Soldier.glb'),
   new RGBELoader().loadAsync('assets/hdri/env_1k.hdr'),
   new Promise(r => { const im = new Image(); im.onload = () => r(im); im.src = 'assets/tex/dirt_diff.jpg'; }),
+  loadBase('assets/models/goblin.glb'), loadBase('assets/models/warrior.glb'), loadBase('assets/models/knight.glb'),
 ]);
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(envTex).texture; envTex.dispose(); pm.dispose(); }
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -233,9 +234,9 @@ const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ size: .25, co
 // ---------- NPC characters (rigged glTF + skeletal animation) ------------------------
 const charMats = { clothTex: tex('plaster_diff', 2), woodDark: MAT.woodD,
   shield: ['#8f272b', '#2f3a6b', '#9a7032', '#5a5a36'].map(c => makeShieldMat(tex('wood_diff', 1), c)) };
-const figs = ROSTER.map(r => { const c = new Char(charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
+const figs = ROSTER.map(r => { const c = new Char(r.captain ? knightBase : r.soldier ? warBase : charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
 const fx = new FX(scene);
-const raid = new GoblinWorld({ sim, scene, base: charBase, mats: charMats, labels: document.getElementById('labels'), toast: t => toast(t), heightAt, camera, fx, flameTex, flames, figs });
+const raid = new GoblinWorld({ sim, scene, base: gobBase, mats: charMats, labels: document.getElementById('labels'), toast: t => toast(t), heightAt, camera, fx, flameTex, flames, figs });
 const player = new Player({ sim, figs, world: raid, fx, canvas, heightAt, toast: t => toast(t), onExit: i => { cam.tx = sim.x[i]; cam.tz = sim.z[i]; cam.dist = 30; } });
 window.__player = player;
 window.__raid = raid; if (new URLSearchParams(location.search).get('raid')) setTimeout(() => { raid.startRaid(); if (location.search.includes('raid=near')) raid.gobs.forEach((g, k) => { g.x = 2 + k * 1.5; g.z = 50 + (k % 2) * 2; }); }, 1500);
