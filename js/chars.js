@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SU from 'three/addons/utils/SkeletonUtils.js';
-import { WEAPONS, weaponMesh, plankShield, defaultWeapon } from './weapons.js';
+import { WEAPONS, weaponMesh, plankShield, defaultWeapon, toolMesh } from './weapons.js';
 
 // Attach shared retargeted CC0 clips (Quaternius UAL, baked by ../retarget/retarget.html) to a Grab3D rig.
 // Hips.position in the bake is a delta in hip-heights; rescale it to this rig's hip rest height.
@@ -77,10 +77,27 @@ const CAPES = ['#6e1d1d', '#1f3550', '#3c4a2a', '#5a4632', '#2d2d33', '#7a5a1c']
 export function soldierStyle(r) {
   const h = (r.id * 2654435761) >>> 0, pickh = (a, sh) => a[(h >>> sh) % a.length];
   const levy = /recruit/i.test(r.role || '');
-  return { helm: r.captain ? 'none' : levy ? pickh(['kettle', 'nasal', 'none', 'kettle', 'great'], 3) : pickh(['great', 'nasal', 'great', 'kettle', 'none'], 3),
+  return { helm: r.captain ? 'none' : r.f && !r.bow ? 'great' : levy ? pickh(['kettle', 'nasal', 'none', 'kettle', 'great'], 3) : pickh(['great', 'nasal', 'great', 'kettle', 'none'], 3),
     cape: r.captain || (!levy && (h >>> 7) % 3 === 0), capeCol: r.accent || pickh(CAPES, 9), tint: r.captain ? '#ffffff' : pickh(TINTS, 11),
     build: .93 + ((h >>> 13) % 17) / 100, height: .95 + ((h >>> 17) % 11) / 100 };
 }
+// ---- civilian identity: occupation → tint, accessories, held tool, work motion ----
+export function civStyle(r) {
+  const role = (r.role || '').toLowerCase(), o = { tint: '#ffffff', tool: null, hat: null, apron: null, wrap: r.wrap || null, work: 'proc' };
+  if (r.child) return { ...o, work: 'play' };
+  if (/farm/.test(role)) Object.assign(o, { tint: '#d8cfa8', tool: /hand/.test(role) ? 'bucket' : 'hoe', hat: 'straw', work: /hand/.test(role) ? 'PickUp' : 'proc' });
+  else if (/cook/.test(role)) Object.assign(o, { tint: '#e0d6c4', tool: 'ladle', apron: '#e8e2d2', work: 'Push' });
+  else if (/smith/.test(role)) Object.assign(o, { tint: '#b8a898', tool: 'smith', apron: '#4a3020', work: 'proc' });
+  else if (/merchant|trader/.test(role)) Object.assign(o, { tint: '#e8c890', tool: 'basket', work: 'Talk' });
+  else if (/carpenter|mason/.test(role)) Object.assign(o, { tint: '#c8b8a0', tool: /mason/.test(role) ? 'smith' : 'axe', apron: '#6a5038', work: 'proc' });
+  else if (/healer/.test(role)) Object.assign(o, { tint: '#efe8d8', tool: 'bag', work: 'Hammer' });
+  else if (/wash|water/.test(role)) Object.assign(o, { tint: '#d8d0c8', tool: 'bucket', work: 'PickUp' });
+  else if (/council|diplomat|envoy|quartermaster|scholar|historian/.test(role)) Object.assign(o, { tool: 'scroll', work: 'Talk', tint: /scholar|historian/.test(role) ? '#bfc4cc' : '#ffffff' });
+  return o;
+}
+const strawGeo = (() => { const g = new THREE.ConeGeometry(.26, .14, 14, 1, true); return g; })(), strawMat = new THREE.MeshStandardMaterial({ color: '#c8a85a', roughness: 1, side: THREE.DoubleSide });
+const apronGeo = (() => { const g = new THREE.PlaneGeometry(.36, .62, 1, 3); g.translate(0, -.31, 0); const p = g.attributes.position; for (let k = 0; k < p.count; k++) p.setZ(k, -p.getY(k) * .08); return g; })();
+const wrapGeo = new THREE.SphereGeometry(.125, 12, 8);
 const _hv = new THREE.Vector3(), _hv2 = new THREE.Vector3(), _hq = new THREE.Quaternion();
 function helmMesh(kind) {
   const g = new THREE.Group(), add = (geo, mat, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(0, y, z); m.castShadow = true; g.add(m); return m; };
@@ -93,11 +110,12 @@ function helmMesh(kind) {
 }
 const capeGeo = (() => { const g = new THREE.PlaneGeometry(.44, .9, 3, 5); g.translate(0, -.45, 0); const p = g.attributes.position; for (let k = 0; k < p.count; k++) { const y = p.getY(k); p.setZ(k, -Math.pow(-y, 1.3) * .16 + Math.pow(Math.abs(p.getX(k)) * 4, 2) * .05); } g.computeVertexNormals(); return g; })();
 // per-material skin tone (head region only, skin-coloured texels) + cloth/armour tint elsewhere
-function skinTintShader(mat, tone, tint, headY, band) {
+function skinTintShader(mat, tone, tint, headY, band, cut) {
   mat.onBeforeCompile = sh => {
-    sh.uniforms.uTone = { value: tone }; sh.uniforms.uTint = { value: tint }; sh.uniforms.uHead = { value: new THREE.Vector2(headY, band) };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vH;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = position.y;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform vec3 uTone; uniform vec3 uTint; uniform vec2 uHead;')
+    sh.uniforms.uTone = { value: tone }; sh.uniforms.uTint = { value: tint }; sh.uniforms.uHead = { value: new THREE.Vector2(headY, band) }; sh.uniforms.uCut = { value: cut || new THREE.Vector4(1e9, 1e9, 0, 0) };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying float vH;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvH = position.y; vPz = position.xz;').replace('varying float vH;', 'varying float vH; varying vec2 vPz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; varying vec2 vPz; uniform vec3 uTone; uniform vec3 uTint; uniform vec2 uHead; uniform vec4 uCut;')
+      .replace('void main() {', 'void main() {\nif (vH > uCut.x || (vH > uCut.y && length(vPz - uCut.zw) > .15)) discard;')
       .replace('#include <map_fragment>', '#include <map_fragment>\nfloat hdz = smoothstep(uHead.x - uHead.y, uHead.x + uHead.y, vH); float skn = clamp((diffuseColor.r - diffuseColor.b) * 3.5 - .15, 0., 1.) * hdz;\ndiffuseColor.rgb *= mix(uTint, vec3(1.), hdz) * mix(vec3(1.), uTone, skn);');
   };
   mat.customProgramCacheKey = () => 'skintint';
@@ -112,11 +130,11 @@ export class Char {
     const tint = new THREE.Color(r.skinTint || r.cloth).multiplyScalar(1.5);
     if (mix) this.root.traverse(o => { if (o.isMesh) { if (/visor/i.test(o.name)) { o.visible = false; return; } o.material = o.material.clone(); o.material.color.copy(tint); o.material.roughness = 0.9; o.material.metalness = 0.1; o.castShadow = true; o.frustumCulled = false; } });
     else {
-      this.style = r.soldier && r.id < 100 ? soldierStyle(r) : null;
+      this.style = r.soldier && r.id < 100 ? soldierStyle(r) : null; this.civ = !r.soldier && r.id < 100 ? civStyle(r) : null;
       const sk = new THREE.Color(r.skin || '#d9a382'), tone = new THREE.Vector3(Math.min(1.1, sk.r / REF_SKIN.r), Math.min(1.1, sk.g / REF_SKIN.g), Math.min(1.1, sk.b / REF_SKIN.b));
-      const tc = new THREE.Color(this.style ? this.style.tint : '#ffffff'), tint = new THREE.Vector3(tc.r, tc.g, tc.b);
+      const tc = new THREE.Color(this.style ? this.style.tint : this.civ ? this.civ.tint : '#ffffff'), tint = new THREE.Vector3(tc.r, tc.g, tc.b);
       this.root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false;
-        if (r.id < 100) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, H = bb.max.y - bb.min.y; o.material = o.material.clone(); skinTintShader(o.material, tone, tint, bb.min.y + H * .845, H * .012); } } });
+        if (r.id < 100) { o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, H = bb.max.y - bb.min.y; o.material = o.material.clone(); skinTintShader(o.material, tone, tint, bb.min.y + H * .845, H * .012, base.hatCut ? new THREE.Vector4(bb.min.y + H * .93, bb.min.y + H * .855, .03, .04) : null); } } });
     }
     const B = n => this.root.getObjectByName((mix ? 'mixamorig' : '') + n);
     this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B(mix ? 'Spine2' : 'Spine'), headEnd: mix ? null : B('head_end') };
@@ -134,10 +152,16 @@ export class Char {
       this.mats = mats; this.setWeapon(r.weapon || defaultWeapon(r));
       if (this.style) { if (this.style.helm !== 'none') { this.helm = helmMesh(this.style.helm); this.props.add(this.helm); }
         if (this.style.cape) { this.cape = new THREE.Mesh(capeGeo, new THREE.MeshStandardMaterial({ color: this.style.capeCol, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex })); this.cape.castShadow = true; this.props.add(this.cape); } }
+    } else if (!mix && this.civ) {
+      const c = this.civ; if (c.tool) { this.sword = toolMesh(c.tool); this.props.add(this.sword); }
+      if (c.hat === 'straw') { this.helm = new THREE.Group(); const h = new THREE.Mesh(strawGeo, strawMat); h.position.y = .08; h.castShadow = true; this.helm.add(h); this.props.add(this.helm); }
+      if (c.wrap || base.hatCut) { this.helm = new THREE.Group(); const w = new THREE.Mesh(wrapGeo, new THREE.MeshStandardMaterial({ color: c.wrap || '#8a5a2a', roughness: 1, map: mats.clothTex })); w.scale.set(1.08, .95, 1.15); w.position.set(0, .05, -.01); w.castShadow = true; this.helm.add(w);
+        const knot = new THREE.Mesh(new THREE.SphereGeometry(.06, 8, 6), w.material); knot.position.set(0, .16, -.03); this.helm.add(knot); this.props.add(this.helm); }
+      if (c.apron) { this.cape = new THREE.Mesh(apronGeo, new THREE.MeshStandardMaterial({ color: c.apron, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex })); this.cape.castShadow = true; this.props.add(this.cape); this.apron = true; }
     } else if (mix) {
       this.hood = new THREE.Mesh(hoodGeo, new THREE.MeshStandardMaterial({ color: r.hair, roughness: 1 })); this.props.add(this.hood);
     }
-    const sc = r.scale ? r.scale : r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; if (!mix) { const k = 1.8 / base.h; this.root.scale.setScalar(k); }
+    const sc = r.scale ? r.scale : r.child ? (r.age < 9 ? 0.6 : 0.68) : r.dwarf ? 0.8 : (r.f ? 0.93 : 0.97) + (r.id * 37 % 7) / 100; if (!mix) { const k = 1.8 / base.h; this.root.scale.setScalar(k); if (r.child && this.b.head) this.b.head.scale.setScalar(1.2); }
     const st = this.style; this.g.scale.set((r.dwarf ? 0.95 : sc) * (st ? st.build : 1), sc * (st ? st.height : 1), (r.dwarf ? 0.95 : sc) * (st ? st.build : 1));
     this.pw = 0; this.lw = 0; this.r = r;
   }
@@ -174,7 +198,7 @@ export class Char {
       if ((mode === 'spar' || mode === 'drill') && attacker) this.playClip(mode === 'drill' ? 'Thrust' : 'Slash', u < .8 ? u / .8 : .999);
       else if (mode === 'spar' || mode === 'drill' || ov || gob) this.setLoco('SwordIdle', 1);
       else if (mode === 'inst') this.setLoco('Talk', 1);
-      else if (mode === 'work') this.setLoco('Hammer', 1);
+      else if (mode === 'work') this.setLoco('Idle', 1);
       else this.setLoco('Idle', 1);
     } else this.setLoco('Idle', 1);
     const fx = Math.sin(heading), fz = Math.cos(heading);
@@ -195,9 +219,8 @@ export class Char {
     else if (mode === 'bow') { R = P.bowR; L = P.bowL; }
     else if (mode === 'work') { R = u < 0.6 ? pl(P.hamDnR, P.hamUpR, ss(u / 0.6)) : pl(P.hamUpR, P.hamDnR, ss((u - 0.6) / 0.4)); }
     const b = this.b;
-    if (this.real && mode === 'work') R = null;
     const wl = ov ? 1 : w;
-    const ow = this.real ? (ov ? (ov.ow ?? .55) : w * .5) : ov ? Math.max(w, 0.85) : w;
+    const ow = this.real ? (ov ? (ov.ow ?? .55) : mode === 'work' ? w * .95 : w * .5) : ov ? Math.max(w, 0.85) : w;
     if (R && ow > 0) { aim(b.rA, b.rF, toW(R[0]), ow); aim(b.rF, b.rH, toW(R[1]), ow); }
     if (L && ow > 0) { aim(b.lA, b.lF, toW(L[0]), this.real && ov && ov.blk ? .85 : ow); aim(b.lF, b.lH, toW(L[1]), this.real && ov && ov.blk ? .85 : ow); }
     this.placeProps(fx, fz);
@@ -208,7 +231,8 @@ export class Char {
     const hd = b.head.getWorldPosition(new THREE.Vector3());
     if (this.helm && this.real) { const he = this.b.headEnd; he.getWorldPosition(_hv2); const hl = _hv2.distanceTo(hd); _hv.copy(hd).lerp(_hv2, .5); this.helm.position.copy(_hv); b.head.getWorldQuaternion(_hq); this.helm.quaternion.copy(_hq); if (this.hq0) this.helm.quaternion.multiply(this.hq0); this.helm.scale.setScalar(hl / .26); }
     else if (this.helm) { this.helm.position.set(hd.x, hd.y + 0.04 * s, hd.z); this.helm.rotation.set(0, yaw, 0); this.helm.scale.setScalar(s); }
-    if (this.cape) { const sp = b.spine.getWorldPosition(_hv); this.cape.position.set(sp.x - fx * .15 * s, sp.y + .14 * s, sp.z - fz * .15 * s); this.cape.rotation.set(.1 + Math.min(.5, (this.spd || 0) * .1), yaw, 0, 'YXZ'); this.cape.scale.set(s * (this.style?.build || 1), s, s); }
+    if (this.cape && this.apron) { const hp2 = b.hips.getWorldPosition(_hv); this.cape.position.set(hp2.x + fx * .14 * s, hp2.y + .12 * s, hp2.z + fz * .14 * s); this.cape.rotation.set(-.05, yaw, 0, 'YXZ'); this.cape.scale.setScalar(s); }
+    else if (this.cape) { const sp = b.spine.getWorldPosition(_hv); this.cape.position.set(sp.x - fx * .15 * s, sp.y + .14 * s, sp.z - fz * .15 * s); this.cape.rotation.set(.1 + Math.min(.5, (this.spd || 0) * .1), yaw, 0, 'YXZ'); this.cape.scale.set(s * (this.style?.build || 1), s, s); }
     if (this.hood) { this.hood.position.set(hd.x, hd.y + 0.06 * s, hd.z); this.hood.rotation.set(-0.3, yaw, 0); this.hood.scale.setScalar(s); }
     if (this.sword) {
       const h = b.rH.getWorldPosition(new THREE.Vector3()), f = b.rF.getWorldPosition(new THREE.Vector3()); const d = h.clone().sub(f).normalize();

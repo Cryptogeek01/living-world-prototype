@@ -26,14 +26,16 @@ const qw = parseFloat(new URLSearchParams(location.search).get('warp')); if (qw 
 const TL = new THREE.TextureLoader();
 function tex(name, rep = 1, srgb = true) { const t = TL.load(`assets/tex/${name}.jpg`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 function pbr(n, rep = 1, color = '#ffffff', extra = {}) { return new THREE.MeshStandardMaterial({ map: tex(n + '_diff', rep), normalMap: tex(n + '_nor', rep, false), color, roughness: 0.92, ...extra }); }
-const [charBase, envTex, dirtImg, gobBase, warBase, knightBase, animJson, vilBase] = await Promise.all([
+const [charBase, envTex, dirtImg, gobBase, warBase, knightBase, animJson, vilBase, womBase, nobleWBase, kingBase] = await Promise.all([
   loadBase('assets/models/Soldier.glb'),
   new RGBELoader().loadAsync('assets/hdri/env_1k.hdr'),
   new Promise(r => { const im = new Image(); im.onload = () => r(im); im.src = 'assets/tex/dirt_diff.jpg'; }),
   loadBase('assets/models/goblin.glb'), loadBase('assets/models/warrior.glb'), loadBase('assets/models/knight.glb'),
   fetch('assets/models/anims.json').then(r => r.json()), loadBase('assets/models/villager.glb'),
+  loadBase('assets/models/woman.glb'), loadBase('assets/models/noble_woman.glb'), loadBase('assets/models/king.glb'),
 ]);
-for (const b of [gobBase, warBase, knightBase, vilBase]) addClips(b, animJson);
+for (const b of [gobBase, warBase, knightBase, vilBase, womBase, nobleWBase, kingBase]) addClips(b, animJson);
+womBase.hatCut = true; // herbalist model: hat removed in shader, replaced by a head-wrap
 { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromEquirectangular(envTex).texture; envTex.dispose(); pm.dispose(); }
 const rand = (a, b) => a + Math.random() * (b - a);
 const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, metalness: 0, flatShading: true, ...o });
@@ -241,7 +243,13 @@ const embers = new THREE.Points(embGeo, new THREE.PointsMaterial({ size: .25, co
 // ---------- NPC characters (rigged glTF + skeletal animation) ------------------------
 const charMats = { clothTex: tex('plaster_diff', 2), woodDark: MAT.woodD,
   shield: ['#8f272b', '#2f3a6b', '#9a7032', '#5a5a36'].map(c => makeShieldMat(tex('wood_diff', 1), c)) };
-const figs = ROSTER.map(r => { const c = new Char(r.captain || (r.soldier && r.id % 5 === 2 && !/recruit/i.test(r.role)) ? knightBase : r.soldier ? (/recruit/i.test(r.role) && r.id % 3 !== 0 ? vilBase : warBase) : charBase, scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
+const NOBLE = /council|diplomat|envoy/i;
+function baseFor(r) {
+  if (r.soldier) { if (r.bow && r.f) return womBase; if (r.captain || (r.id % 5 === 2 && !/recruit/i.test(r.role))) return knightBase; return /recruit/i.test(r.role) && r.id % 3 !== 0 && !r.f ? vilBase : warBase; }
+  if (r.f) return NOBLE.test(r.role) ? nobleWBase : womBase;
+  return NOBLE.test(r.role) ? kingBase : vilBase;
+}
+const figs = ROSTER.map(r => { const c = new Char(baseFor(r), scene, r, charMats); const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = r.name.split(' ')[0]; document.getElementById('labels').appendChild(lbl); c.lbl = lbl; return c; });
 const fx = new FX(scene);
 const raid = new GoblinWorld({ sim, scene, base: gobBase, mats: charMats, labels: document.getElementById('labels'), toast: t => toast(t), heightAt, camera, fx, flameTex, flames, figs });
 const player = new Player({ sim, figs, world: raid, fx, canvas, heightAt, toast: t => toast(t), onExit: i => { cam.tx = sim.x[i]; cam.tz = sim.z[i]; cam.dist = 30; } });
@@ -436,6 +444,8 @@ function frame() {
         att = ready ? ((Math.floor(cyc) % 2 === 0) === (sl.kind === 'pairA')) : true;
       } else { mode = 'drill'; u = (t / 1.9) % 1; hd = sl ? sl.h : hd; }
       f.hd = hd;
+    } else if (ph === 1 && (a === A.WORK || a === A.BUILD) && f.civ) {
+      const wk = a === A.BUILD ? 'proc' : f.civ.work; if (wk === 'proc') { mode = 'work'; u = (t * (.7 + (i % 5) * .08) + i * .21) % 1; } else if (wk !== 'play') { ov = { clip: wk, ow: 0 }; }
     } else if (ph === 1 && (a === A.WORK || a === A.BUILD) && (ROSTER[i].work === 'forge' || ROSTER[i].builder || ROSTER[i].work === 'farms')) { mode = 'work'; u = (t * .9 + i * .21) % 1; }
     if (f.g.visible) { f.update(dt, x, z, hd, mode, u, att, fs ? f._sp : sp, ov); if (!f.real) { f.g.rotation.z = fs?.down ? Math.PI / 2 : 0; if (fs?.down) f.g.position.y = f.yOff + .15; } }
     const lblOn = (showNames || i === selected) && f.g.visible;

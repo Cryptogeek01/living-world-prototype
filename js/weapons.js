@@ -77,7 +77,7 @@ export function makeProf(r, skill, main) {
   p[main] = Math.min(10, Math.round(base + 3 + rnd() * 2)); return p;
 }
 export function defaultWeapon(r) {
-  if (r.name.startsWith('Eveline') || r.name.startsWith('Roran')) return 'bow';
+  if (r.bow || r.name.startsWith('Eveline') || r.name.startsWith('Roran')) return 'bow';
   if (r.weapon) return r.weapon; if (!r.soldier) return 'axe';
   return ['sword_shield', 'spear_shield', 'long_spear', 'axe_shield', 'double_axe', 'hammer', 'sword_shield', 'scythe'][r.id % 8];
 }
@@ -106,3 +106,17 @@ export function weaponMesh(id) {
   return g;
 }
 export function plankShield() { const g = new THREE.Group(); for (let i = 0; i < 4; i++) g.add(box(.16, .62, .035, M.plank, -.24 + i * .16, (i % 2) * .03, 0)); g.add(box(.62, .06, .05, M.wood, 0, .15, .02), box(.62, .06, .05, M.wood, 0, -.15, .02)); return g; }
+
+// ---- civilian work tools (held like weapons: local +Y along forearm→hand, grip at origin) ----
+export function toolMesh(id) {
+  const g = new THREE.Group();
+  if (id === 'hoe') { g.add(shaft(1.5, -.6)); g.add(box(.2, .03, .12, M.dark, 0, .88, .05)); }
+  else if (id === 'ladle') { g.add(shaft(.5, -.05, .012)); const c = new THREE.Mesh(new THREE.SphereGeometry(.06, 8, 5, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), M.wood); c.position.y = .46; g.add(c); }
+  else if (id === 'smith') { g.add(shaft(.45, -.08, .016)); g.add(box(.14, .07, .07, M.dark, 0, .36, 0)); }
+  else if (id === 'axe') { g.add(shaft(.8, -.12)); g.add(box(.18, .14, .02, M.steel, .09, .6, 0)); }
+  else if (id === 'bucket') { const b = new THREE.Mesh(new THREE.CylinderGeometry(.13, .1, .24, 10, 1, true), M.plank); b.position.y = -.2; b.material.side = THREE.DoubleSide; g.add(b); }
+  else if (id === 'basket') { const b = new THREE.Mesh(new THREE.CylinderGeometry(.2, .15, .16, 10), new THREE.MeshStandardMaterial({ color: '#a8854a', roughness: 1 })); b.position.y = -.1; g.add(b); const fr = new THREE.Mesh(new THREE.SphereGeometry(.07, 6, 4), new THREE.MeshStandardMaterial({ color: '#9a2a1a' })); fr.position.set(.05, 0, 0); g.add(fr); }
+  else if (id === 'scroll') { const s = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, .3, 6), new THREE.MeshStandardMaterial({ color: '#e6dcc0' })); s.rotation.z = Math.PI / 2; s.position.y = .05; g.add(s); }
+  else if (id === 'bag') { g.add(box(.2, .22, .1, new THREE.MeshStandardMaterial({ color: '#5a4030', roughness: 1 }), 0, -.15, 0)); }
+  return g;
+}

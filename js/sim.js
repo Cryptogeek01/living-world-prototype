@@ -136,10 +136,16 @@ export function step(s, dtReal, gameMinPerSec) {
 }
 
 const _p = { x: 0, z: 0 };
+function play(s, i) { // children: chase each other / dart about near their spot
+  const r = s.roster[i], b = s.byId[r.work] || s.byId.well; let tx = b.x + (Math.random() - .5) * 14, tz = b.z + 3 + (Math.random() - .5) * 10;
+  const mates = []; for (let j = 0; j < s.n; j++) if (j !== i && s.roster[j].child && s.action[j] === A.WORK) mates.push(j);
+  if (mates.length && Math.random() < .6) { const j = mates[Math.random() * mates.length | 0]; tx = s.x[j] + (Math.random() - .5) * 2; tz = s.z[j] + (Math.random() - .5) * 2; }
+  s.tx[i] = tx; s.tz[i] = tz; s.phase[i] = 0; s.speed[i] = 3.4 + Math.random() * 1.2;
+}
 function moveTo(s, i, dt, gm) {
   let dx = s.tx[i] - s.x[i], dz = s.tz[i] - s.z[i]; const dist = Math.hypot(dx, dz);
   const sp = s.speed[i] * Math.min(3, Math.max(1, gm / 2)) ;
-  if (dist < 0.7) { s.phase[i] = 1; s.vx[i] = s.vz[i] = 0; s.actEnd[i] += s.time; return; }
+  if (dist < 0.7) { if (s.roster[i].child && s.action[i] === A.WORK && s.roster[i].work === 'well' && Math.random() < .92) { play(s, i); return; } s.phase[i] = 1; s.vx[i] = s.vz[i] = 0; s.actEnd[i] += s.time; return; }
   dx /= dist; dz /= dist; let [fx, fz] = steer(s.x[i], s.z[i], dx, dz, s.tx[i], s.tz[i], i % 2 ? 1 : -1);
   const k = ((s.x[i] / 4) | 0) * 1000 + ((s.z[i] / 4) | 0);
   for (const kk of [k, k + 1, k - 1, k + 1000, k - 1000]) for (const j of s.grid.get(kk) || []) {
