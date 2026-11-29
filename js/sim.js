@@ -1,6 +1,6 @@
 // Pure-data simulation (no rendering). Struct-of-arrays so it scales to thousands of
 // entities; decisions are utility-scored and staggered, never hour-by-hour scripts (v2 §C).
-import { BUILDINGS, WALL_R, BUILD_TYPES } from './data.js';
+import { BUILDINGS, WALL_R, BUILD_TYPES, YARD_SLOTS } from './data.js';
 
 export const A = { IDLE:0, WORK:1, EAT:2, REST:3, SOCIAL:4, TRAIN:5, PATROL:6, BUILD:7 };
 export const A_NAME = ['Idle','Working','Eating','Resting','Socialising','Training','Patrolling','Building'];
@@ -18,7 +18,7 @@ export function createSim(roster) {
     actEnd: new Float64Array(n), pause: new Float64Array(n), nextThink: new Float64Array(n), wp: new Int16Array(n),
     target: new Array(n).fill(null), reason: new Array(n).fill(''), order: new Array(n).fill(null),
     buildings: BUILDINGS.map(b => ({ ...b })), sites: [], obstacles: [], events: [],
-    grid: new Map(),
+    grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
   };
   s.byId = Object.fromEntries(s.buildings.map(b => [b.id, b]));
   rebuildObstacles(s);
@@ -73,6 +73,8 @@ function think(s, i) {
 
 function start(s, i, act, why) {
   const r = s.roster[i];
+  if (s.slot[i] >= 0) { s.slots[s.slot[i]].occ = -1; s.slot[i] = -1; }
+  if (act === A.WORK && r.work === 'yard') { act = A.TRAIN; why = r.captain ? 'Duty: drilling the company' : 'Duty: company drill'; }
   s.action[i] = act; s.phase[i] = 0; s.reason[i] = why;
   let b, p, dur = 60 + Math.random() * 60;
   switch (act) {
@@ -83,6 +85,12 @@ function start(s, i, act, why) {
     case A.TRAIN: b = r.name.startsWith('Eveline') ? s.byId.range : s.byId.yard; dur = s.order[i]?.type === 'train' ? 120 : 75; break;
     case A.PATROL: { const rt = s.order[i].route; s.pause[i] = 0; s.wp[i] = nearestWp(s, i, rt); p = jitter(rt[s.wp[i]], 1.5); dur = 240; break; }
     case A.BUILD: { const st = s.sites[0]; p = [st.x + (Math.random() - .5) * st.w, st.z + st.d / 2 + 1]; b = null; break; }
+  }
+  if (act === A.TRAIN && b === s.byId.yard) { // take a formation slot: instructor, sparring pair, or drill line
+    let k = -1;
+    if (r.captain && s.slots[0].occ < 0) k = 0;
+    else k = s.slots.findIndex((o, j) => j > 0 && o.occ < 0);
+    if (k >= 0) { s.slots[k].occ = i; s.slot[i] = k; p = [s.slots[k].x, s.slots[k].z]; }
   }
   if (!p) p = doorPoint(b);
   s.target[i] = b ? b.name : act === A.BUILD ? 'construction site' : 'patrol route';

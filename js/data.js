@@ -36,7 +36,7 @@ export const BUILD_TYPES = {
 // v2 roster. skin/hair/cloth are display colours only (identity data, persisted per id).
 // job: work action label + where. soldier:true can train/patrol. builder:true takes build jobs.
 export const ROSTER = [
-  ['Darius Asta',27,'Garrison captain','#5a3a28','#1a1410','#3a3f46','barracks','yard','Drilling recruits',{soldier:1,accent:'#8f272b'}],
+  ['Darius Asta',27,'Garrison captain','#5a3a28','#1a1410','#3a3f46','barracks','yard','Drilling recruits',{soldier:1,captain:1,accent:'#8f272b'}],
   ['Amara Asta',41,'Council leader','#4a2e20','#120c0a','#2f3a6b','family','hall','Holding council',{}],
   ['Kofi Asta',18,'Recruit','#6b4630','#141010','#6b5a44','family','yard','Practising forms',{soldier:1}],
   ['Safiya Asta',37,'Quartermaster','#5e3c2a','#16110e','#4a4034','storage','storage','Counting stores',{}],
@@ -56,5 +56,22 @@ export const ROSTER = [
   ['Eveline Solen',29,'Archer instructor','#e7c7ae','#9a4a22','#5a5a36','barracks','range','Instructing archers',{soldier:1}],
   ['Alden Solen',42,'Mason','#d7b49a','#8a8278','#8d8576','workshop','workshop','Dressing stone',{builder:1}],
   ['Borin Ironheart',76,'Dwarf blacksmith','#9a6a48','#c8c8c8','#4a3426','forge','forge','Hammering at the anvil',{dwarf:1}],
+  // 8 levy recruits (named, persistent) so the yard drills like a real company
+  ['Tunde Eze',20,'Levy recruit','#5a3a28','#141010','#6e3b2c','barracks','yard','Drilling',{soldier:1}],
+  ['Kwame Asare',22,'Levy recruit','#4a2e20','#120c0a','#5b4a3a','barracks','yard','Drilling',{soldier:1}],
+  ['Lars Hedin',23,'Levy recruit','#e0bfa6','#6a5038','#6b2f2a','barracks','yard','Drilling',{soldier:1}],
+  ['Yusuf Bello',19,'Levy recruit','#6b4630','#141010','#4f4636','barracks','yard','Drilling',{soldier:1}],
+  ['Femi Ojo',21,'Levy recruit','#4e301f','#1b120c','#733a2e','barracks','yard','Drilling',{soldier:1}],
+  ['Aric Dunmore',24,'Levy recruit','#d7b49a','#4a3626','#5a4030','barracks','yard','Drilling',{soldier:1}],
+  ['Sade Kalu',20,'Levy recruit','#5c3b29','#19120e','#66352c','barracks','yard','Drilling',{soldier:1}],
+  ['Jabari Nnadi',22,'Levy recruit','#3f281c','#0b0908','#544638','barracks','yard','Drilling',{soldier:1}],
 ].map((r,i)=>({ id:i, name:r[0], age:r[1], role:r[2], skin:r[3], hair:r[4], cloth:r[5],
   home:r[6], work:r[7], workLabel:r[8], ...r[9] }));
+
+// Training-yard formation slots (yard centre 29,11). h = facing (0 = +Z/south).
+export const YARD_SLOTS = [
+  { kind:'inst', x:29, z:6.0, h:0 },
+  ...[12, 15.4].flatMap(z => [23.5, 29, 34.5].flatMap(cx => [
+    { kind:'pairA', x:cx-1.15, z, h:Math.PI/2 }, { kind:'pairB', x:cx+1.15, z, h:-Math.PI/2 }])),
+  ...[22.5, 25.75, 29, 32.25, 35.5].map(x => ({ kind:'drill', x, z:8.6, h:Math.PI })),
+];

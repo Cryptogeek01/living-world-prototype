@@ -7,3 +7,5 @@ Browser prototype of a dark-realist fantasy kingdom sim: a small settlement with
 Controls: drag = pan, pinch = zoom, two-finger twist = rotate, tap a person = card (Follow camera / Train). Bottom bar: Build, People, Army (patrols), Time speed. Add `?h=19` to the URL to start at a given hour.
 
 Tech: plain Three.js r170 (vendored in `vendor/`), no build step. `js/data.js` = roster & buildings, `js/sim.js` = struct-of-arrays needs/utility simulation, `js/main.js` = rendering, camera, UI.
+
+**Pass 2:** rigged glTF characters with skeletal animation (walk/run/idle) plus a procedural combat layer (sword swings, shield blocks, archery, hammering), a 28-person garrison/town (20 named + 8 levy recruits), a training yard with sparring pairs, a drill line and an instructor, Poly Haven PBR textures and an HDRI. Sources: see `CREDITS.md`. Debug URL params: `?h=21` (hour), `?warp=30` (pre-simulate minutes), `?cam=x,z,dist,yaw`.
