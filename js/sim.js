@@ -2,8 +2,8 @@
 // entities; decisions are utility-scored and staggered, never hour-by-hour scripts (v2 §C).
 import { BUILDINGS, WALL_R, BUILD_TYPES, YARD_SLOTS } from './data.js';
 
-export const A = { IDLE:0, WORK:1, EAT:2, REST:3, SOCIAL:4, TRAIN:5, PATROL:6, BUILD:7 };
-export const A_NAME = ['Idle','Working','Eating','Resting','Socialising','Training','Patrolling','Building'];
+export const A = { IDLE:0, WORK:1, EAT:2, REST:3, SOCIAL:4, TRAIN:5, PATROL:6, BUILD:7, FIGHT:8, SHELTER:9 };
+export const A_NAME = ['Idle','Working','Eating','Resting','Socialising','Training','Patrolling','Building','Fighting','Sheltering'];
 const OPEN = new Set(['yard','range','farm','market','well']);
 const SOLID = new Set(['house','hall','keep','forge','storage','barracks','lookout','well']);
 
@@ -18,7 +18,7 @@ export function createSim(roster) {
     actEnd: new Float64Array(n), pause: new Float64Array(n), nextThink: new Float64Array(n), wp: new Int16Array(n),
     target: new Array(n).fill(null), reason: new Array(n).fill(''), order: new Array(n).fill(null),
     buildings: BUILDINGS.map(b => ({ ...b })), sites: [], obstacles: [], events: [],
-    grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
+    alarm: false, hp: new Float32Array(n).fill(100), grid: new Map(), slot: new Int16Array(n).fill(-1), slots: YARD_SLOTS.map(o => ({ ...o, occ: -1 })),
   };
   s.byId = Object.fromEntries(s.buildings.map(b => [b.id, b]));
   rebuildObstacles(s);
@@ -61,6 +61,7 @@ function think(s, i) {
   if (r.builder && s.sites.length) cands.push([A.BUILD, 1.05 * Math.max(df, .5) * (1 - fa * .4), 'A construction site needs hands']);
   if (o?.type === 'train') cands.push([A.TRAIN, 1.3 - fa * .6, 'Ordered to train']);
   if (o?.type === 'patrol') cands.push([A.PATROL, 1.15 * Math.max(df, .7) - fa * .5, 'Ordered to patrol']);
+  if (s.alarm) cands.push(r.soldier && s.hp[i] > 0 ? [A.FIGHT, 9, 'Raid! Defending the settlement'] : [A.SHELTER, 9, 'Raid! Running for the keep']);
   let best = null, bs = -1e9;
   for (const c of cands) {
     let sc = c[1] + Math.random() * 0.05;
@@ -84,6 +85,8 @@ function start(s, i, act, why) {
     case A.SOCIAL: b = Math.random() < .5 ? s.byId.well : s.byId.market; dur = 40 + Math.random() * 40; break;
     case A.TRAIN: b = r.name.startsWith('Eveline') ? s.byId.range : s.byId.yard; dur = s.order[i]?.type === 'train' ? 120 : 75; break;
     case A.PATROL: { const rt = s.order[i].route; s.pause[i] = 0; s.wp[i] = nearestWp(s, i, rt); p = jitter(rt[s.wp[i]], 1.5); dur = 240; break; }
+    case A.SHELTER: b = s.byId.keep; dur = 600; break;
+    case A.FIGHT: p = [s.x[i], s.z[i]]; dur = 9999; break;
     case A.BUILD: { const st = s.sites[0]; p = [st.x + (Math.random() - .5) * st.w, st.z + st.d / 2 + 1]; b = null; break; }
   }
   if (act === A.TRAIN && b === s.byId.yard) { // take a formation slot: instructor, sparring pair, or drill line
@@ -111,6 +114,7 @@ export function step(s, dtReal, gameMinPerSec) {
     const act = s.action[i];
     s.hunger[i] = clamp(s.hunger[i] + dh * 0.07); s.social[i] = clamp(s.social[i] + dh * 0.04);
     s.fatigue[i] = clamp(s.fatigue[i] + dh * (act === A.REST && s.phase[i] === 1 ? -0.22 : act === A.TRAIN || act === A.PATROL || act === A.BUILD ? 0.07 : 0.035));
+    if (act === A.FIGHT && s.alarm) continue; // combat module drives movement
     if (s.time >= s.nextThink[i] && s.phase[i] !== 1) think(s, i);
     if (s.phase[i] === 0) moveTo(s, i, dtReal, gameMinPerSec);
     else if (s.phase[i] === 1) perform(s, i, dm, dh);
@@ -196,3 +200,4 @@ export function orderTrain(s, i) { s.order[i] = { type: 'train' }; s.nextThink[i
 export function orderPatrol(s, ids, route) { for (const i of ids) { s.order[i] = { type: 'patrol', route }; s.phase[i] = 2; } }
 export function clearPatrol(s) { for (let i = 0; i < s.n; i++) if (s.order[i]?.type === 'patrol') { s.order[i] = null; s.phase[i] = 2; } }
 const clamp = v => (v < 0 ? 0 : v > 1 ? 1 : v);
+export function setAlarm(s, on) { s.alarm = on; for (let i = 0; i < s.n; i++) { s.phase[i] = 2; s.nextThink[i] = s.time; } }

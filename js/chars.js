@@ -46,7 +46,7 @@ export class Char {
   constructor(base, scene, r, mats) {
     this.root = SU.clone(base.scene); this.root.rotation.y = Math.PI; // model faces -Z; turn to +Z
     this.g = new THREE.Group(); this.g.add(this.root); scene.add(this.g);
-    const tint = new THREE.Color(r.cloth).multiplyScalar(1.5);
+    const tint = new THREE.Color(r.skinTint || r.cloth).multiplyScalar(1.5);
     this.root.traverse(o => { if (o.isMesh) { if (/visor/i.test(o.name)) { o.visible = false; return; } o.material = o.material.clone(); o.material.color.copy(tint); o.material.roughness = 0.9; o.material.metalness = 0.1; o.castShadow = true; o.frustumCulled = false; } });
     const B = n => this.root.getObjectByName('mixamorig' + n);
     this.b = { hips: B('Hips'), head: B('Head'), rA: B('RightArm'), rF: B('RightForeArm'), rH: B('RightHand'), lA: B('LeftArm'), lF: B('LeftForeArm'), lH: B('LeftHand'), spine: B('Spine2') };
@@ -58,20 +58,20 @@ export class Char {
     const cloth = new THREE.MeshStandardMaterial({ color: r.cloth, roughness: 1, side: THREE.DoubleSide, map: mats.clothTex });
     this.skirt = new THREE.Mesh(skirtGeo, cloth); this.skirt.castShadow = true; this.props.add(this.skirt);
     if (this.soldier) {
-      this.helm = new THREE.Group(); const h = new THREE.Mesh(helmGeo, steel); h.castShadow = true; this.helm.add(h);
-      const n = new THREE.Mesh(nasalGeo, steel); n.position.set(0, -0.02, 0.15); this.helm.add(n); this.props.add(this.helm);
+      if (!r.noHelm) { this.helm = new THREE.Group(); const h = new THREE.Mesh(helmGeo, steel); h.castShadow = true; this.helm.add(h);
+      const n = new THREE.Mesh(nasalGeo, steel); n.position.set(0, -0.02, 0.15); this.helm.add(n); this.props.add(this.helm); }
       if (!this.bow) {
         this.sword = new THREE.Group(); this.sword.add(new THREE.Mesh(swordGeo, steel), new THREE.Mesh(hiltGeo, darkIron)); this.props.add(this.sword);
-        this.shield = new THREE.Group(); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 20), mats.shield[r.id % mats.shield.length]); sh.rotation.x = Math.PI / 2; sh.castShadow = true;
+        if (!r.noShield) { this.shield = new THREE.Group(); const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.04, 20), mats.shield[r.id % mats.shield.length]); sh.rotation.x = Math.PI / 2; sh.castShadow = true;
         const boss = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkIron); boss.rotation.x = Math.PI / 2; boss.position.z = 0.02;
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 4, 24), darkIron); this.shield.add(sh, boss, rim); this.props.add(this.shield);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.018, 4, 24), darkIron); this.shield.add(sh, boss, rim); this.props.add(this.shield); }
       } else {
         this.bowM = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.015, 4, 16, Math.PI * 0.9), mats.woodDark); this.props.add(this.bowM);
       }
     } else {
       this.hood = new THREE.Mesh(hoodGeo, new THREE.MeshStandardMaterial({ color: r.hair, roughness: 1 })); this.props.add(this.hood);
     }
-    const sc = r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; this.g.scale.set(r.dwarf ? 0.95 : sc, sc, r.dwarf ? 0.95 : sc);
+    const sc = r.scale ? r.scale : r.child ? 0.68 : r.dwarf ? 0.8 : 0.97 + (r.id * 37 % 7) / 100; this.g.scale.set(r.dwarf ? 0.95 : sc, sc, r.dwarf ? 0.95 : sc);
     this.pw = 0; this.lw = 0; this.r = r;
   }
   setLoco(name, speed = 1) {
@@ -112,7 +112,9 @@ export class Char {
     if (this.hood) { this.hood.position.set(hd.x, hd.y + 0.06 * s, hd.z); this.hood.rotation.set(-0.3, yaw, 0); this.hood.scale.setScalar(s); }
     if (this.sword) {
       const h = b.rH.getWorldPosition(new THREE.Vector3()), f = b.rF.getWorldPosition(new THREE.Vector3()); const d = h.clone().sub(f).normalize();
-      this.sword.position.copy(h); this.sword.quaternion.setFromUnitVectors(UP, d); this.sword.scale.setScalar(s);
+      this.sword.position.copy(h); this.sword.quaternion.setFromUnitVectors(UP, d); this.sword.scale.setScalar(s * (this.r.weaponScale || 1));
+    }
+    if (this.shield) {
       const lf = b.lF.getWorldPosition(new THREE.Vector3()), lh = b.lH.getWorldPosition(new THREE.Vector3()); const mid = lf.clone().lerp(lh, 0.55);
       const fa = lh.clone().sub(lf).normalize(); let n = new THREE.Vector3().crossVectors(fa, UP).normalize();
       const chest = b.spine.getWorldPosition(new THREE.Vector3()); if (n.dot(mid.clone().sub(chest)) < 0) n.negate();
@@ -121,5 +123,6 @@ export class Char {
     if (this.bowM) { const lh = b.lH.getWorldPosition(new THREE.Vector3()); this.bowM.position.copy(lh); this.bowM.rotation.set(0, Math.atan2(fx, fz) + Math.PI / 2, Math.PI / 2 + 0.05); }
   }
   setVisible(v) { this.g.visible = v; this.props.visible = v; }
+  dispose(scene) { scene.remove(this.g); scene.remove(this.props); }
 }
 const pl = (a, b, t) => [lerp3(a[0], b[0], t), lerp3(a[1], b[1], t)];
